@@ -2,7 +2,7 @@
 
 Flow charts of the methods, as Mermaid source (`.mmd`) with a rendered SVG
 next to each. The numbers in the group titles refer to the decision records
-in [`../adr/`](../adr/README.md).
+in `../adr/` (kept locally, git-ignored).
 
 | Diagram | Topic |
 |---|---|

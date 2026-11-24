@@ -221,6 +221,13 @@ list(
     choose_level_sources(well_meta, level_candidate_series, gwl_stats_candidates, well_spec)
   ),
   tar_target(well_meta_levels, add_level_sources(well_meta, level_sources)),
+  # the joined and filled master table: one row per analysis well, the values
+  # used, where each comes from, and the level source
+  tar_target(
+    well_meta_csv,
+    write_csv_file(well_meta_levels, "output/well_meta_filled.csv"),
+    format = "file"
+  ),
   tar_target(
     farm_filling_plot,
     plot_farm_filling(well_meta_levels, plot_config, plot_font),
@@ -294,6 +301,10 @@ list(
       font = "Noto Sans Display",  # BGR corporate design, from Google Fonts if missing
       dir = "plots",
       distribution_max_m = 16,     # x axis of the distributions, m below ground
+      # width of the distribution curves: "count" (in proportion to the number
+      # of wells, selected inside usable), "sqrt" (the same, square root, small
+      # scenarios better visible) or "own" (each curve to its own maximum)
+      distribution_scale = "sqrt",
       caption = paste(
         "Data: FARM master data, filled from gw_base (tbl_meta_well_import);",
         "groundwater levels: state deliveries, gw_base (tbl_gwl_raw).",
@@ -310,6 +321,12 @@ list(
   tar_target(plot_font, setup_plot_font(plot_config$font), cue = tar_cue(mode = "always")),
   tar_target(scenario_wells, evaluate_scenarios(well_dtw, scenarios)),
   tar_target(scenario_steps, count_scenario_steps(scenario_wells, scenarios)),
+  # one row per analysis well: metadata, depths, drop-out step, scenarios met
+  tar_target(
+    well_results_csv,
+    write_csv_file(well_results_table(well_dtw, scenario_wells, scenarios, well_spec), "output/well_results.csv"),
+    format = "file"
+  ),
   tar_target(
     scenario_plots,
     plot_scenarios(scenarios, well_points, scenario_wells, scenario_steps, germany, plot_config, plot_font),

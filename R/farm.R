@@ -324,17 +324,15 @@ summarise_farm_filling <- function(meta) {
     dplyr::mutate(share = n / sum(n), .by = c(state, field))
 }
 
-# Figure of the filling and the table behind it (output/farm_filling.csv),
-# the stick-up per state (output/farm_stickup.csv) and the filled analysis
-# table (output/well_meta_filled.csv). Returns the paths.
+# Figure of the filling and the table behind it (output/farm_filling.csv)
+# and the stick-up per state (output/farm_stickup.csv). Returns the paths.
 plot_farm_filling <- function(meta, plot_config, font = setup_plot_font(plot_config$font)) {
   setup_plot_font(plot_config$font)
   counts <- summarise_farm_filling(meta)
   dir.create("output", showWarnings = FALSE)
   tables <- c(
     write_csv_file(counts, file.path("output", "farm_filling.csv")),
-    write_csv_file(farm_stickup(meta), file.path("output", "farm_stickup.csv")),
-    write_csv_file(meta, file.path("output", "well_meta_filled.csv"))
+    write_csv_file(farm_stickup(meta), file.path("output", "farm_stickup.csv"))
   )
   colours <- farm_fill_colours(counts$from)
   states <- setdiff(sort(unique(counts$state)), "Germany")

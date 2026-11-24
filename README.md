@@ -1,9 +1,9 @@
 # groundwater_obswells
 
 Analyses how suitable groundwater observation wells are. The wells are those
-of the FARM master data (`cache/check_farm/stammdaten_geo.csv`), with gaps
-filled from gw_base; the groundwater levels come from gw_base, a Microsoft SQL
-Server database.
+of the FARM master data (`cache/check_farm/stammdaten_geo.csv`; NI from the
+NI master data), with gaps filled from gw_base, a Microsoft SQL Server
+database. The groundwater levels come from the state deliveries and gw_base.
 
 ## Setup
 
@@ -55,11 +55,26 @@ targets::tar_read(db_table_overview)   # one row per table
 targets::tar_read(db_columns)          # one row per column
 
 targets::tar_read(well_meta)           # FARM wells, filled from gw_base
+targets::tar_read(well_meta_levels)    # the same with the level source of each well
+targets::tar_read(level_sources)       # which level series each well uses
 targets::tar_read(well_availability)   # how far the data go, in numbers
 targets::tar_read(gwl_checks)          # measurements removed by the checks
 targets::tar_read(well_dtw)            # one row per well
 targets::tar_read(scenario_steps)      # wells per scenario after each criterion
 ```
+
+Tables in `output/`:
+
+- `well_meta_filled.csv` (target `well_meta_csv`): the joined and filled
+  master table, one row per analysis well, with the values used, where each
+  comes from (FARM, NI file, gw_base, estimated) and the level source.
+- `well_results.csv` (target `well_results_csv`): one row per analysis well
+  with the metadata, depths and flags of `well_dtw`, the step where the well
+  drops out (`dropout_step`), per scenario whether it meets it
+  (`in_<scenario id>`) and its scenario group (`scenario_group`, the most
+  selective scenario it meets).
+- `farm_filling.csv`, `farm_stickup.csv`, `state_levels_log.csv`,
+  `state_levels_wells.csv`: see below.
 
 The figures are written to `plots/`: `flowchart.png`,
 `sankey_wells.png` (where the wells drop out on the way to the usable
@@ -74,6 +89,7 @@ scenario as arrow spans at a schematic well profile),
 scenario and how its thresholds were fitted),
 `method_flowchart.png` (all checking and filtering steps in short words,
 with the thresholds from the settings),
+one `scenario_<id>.png` per scenario,
 `state_attrition.png` (per state: wells lost at each step, usable wells and
 wells per scenario) and `diagnostics/wells_NN.png` (diagnostic sheets of a
 random sample of wells: monthly depths, removed spikes, mean window, mean,
@@ -95,7 +111,6 @@ data (ranges in `threshold_settings`):
   plausibility limits, how often common error codes occur (`candidate_codes`;
   grey ones lie inside the valid range and are kept as levels), and the
   removed values found in the most wells
-and one `scenario_<id>.png` per scenario.
 
 ## Wells: FARM master data, filled from gw_base
 
@@ -193,7 +208,8 @@ Table and column names, thresholds and criteria are set in `well_config` in
 
 How the mean depth is calculated:
 
-1. **Checks of single measurements** (on the server): empty values, levels
+1. **Checks of single measurements** (on the server for gw_base, in R with
+   the same rules for the state series): empty values, levels
    outside `gwl_valid_range` (error codes such as -999) and depths below
    ground outside `dtw_valid_range` (with the filled ground elevation) are
    left out and counted per well
@@ -232,8 +248,8 @@ or below the screen, and `flags` lists the problems found.
 `well_availability` counts the wells left after each criterion, `gwl_checks`
 the measurements removed by the checks.
 
-Steps 1-2 run in SQL Server (one scan of the table), steps 3-5 in an
-in-memory DuckDB.
+Steps 1-2 run in SQL Server for the gw_base series (one scan of the table)
+and in R for the state series, steps 3-5 in an in-memory DuckDB.
 
 ## Scenarios
 
@@ -260,15 +276,17 @@ Empty values (NA) mean no limit.
 
 | Scenario | Mean depth | Max depth | Screen top | Screen bottom | Length |
 |---|---|---|---|---|---|
-| FARM strict | 1-5 m | < 10 m | 0-2 m below the water table | - | <= 2 m |
+| National (2020) | 1-5 m | < 10 m | 0-3 m below the water table | <= 4 m below the water table | 1-4 m |
 | FARM tolerant | 1-5 m | < 10 m | 0-3 m below the water table | - | <= 4 m |
+| EU (EFSA 2023) | 1-5 m | < 10 m | - | 1-2 m below the water table | 1-2 m |
+| FARM strict | 1-5 m | < 10 m | 0-2 m below the water table | - | <= 2 m |
 | Very shallow | 0.5-3 m | < 5 m | 0-1 m below the water table | - | <= 2 m |
 | Screen at the water table | 1-5 m | < 10 m | above the water table | - | <= 3 m |
-| National (2020) | 1-5 m | < 10 m | 0-3 m below the water table | <= 4 m below the water table | 1-4 m |
-| EU (EFSA 2023) | 1-5 m | < 10 m | - | 1-2 m below the water table | 1-2 m |
 | Even coverage | fitted | fitted | fitted | - | fitted |
 
-In all scenarios the screen bottom must be deeper than the annual low.
+In all scenarios the screen bottom must be deeper than the annual low. The
+table is in the order of the plots; `scenario_schematics.png` draws each
+fixed scenario at a schematic well.
 
 "Even coverage" is fitted to the data (`coverage_settings`) so its wells
 are spread across all of Germany, also the south with its deeper
@@ -287,9 +305,13 @@ would cover.
 Each scenario figure shows the selected wells on a map of Germany, their
 number with the wells left after each criterion, and the distribution of
 the four properties by depth, depth downwards (usable wells in grey,
-selected wells in colour). The
+selected wells in colour). The curves are in proportion to the number of
+wells (`distribution_scale` in `plot_config`: "sqrt", the default, the
+square root of it, so small scenarios stay visible; "count" linear; "own"
+each curve to its own maximum). With "sqrt" and "count" the selected wells,
+a subset, lie inside the grey curve everywhere. The
 flow chart shows the steps from the metadata to the usable wells and, per
-scenario, its four criteria with the wells left after each. The Sankey
+scenario, its five criteria with the wells left after each. The Sankey
 diagrams show the same as flows: the band is the number of wells left, the
 branches the wells dropped at each step. Flow chart and Sankey diagrams are
 drawn with plain ggplot2 (no extension package). The figures are sized for
@@ -319,7 +341,8 @@ columns used. The queries rerun when:
 - rows are added or deleted (row counts),
 - values in the gw_base metadata change (checksum over well ID, ground
   elevation, screen depths and coordinates): the metadata query reruns,
-- the FARM file, the ID mapping or a file of the state deliveries changes
+- the FARM file, a separate state master data file (NI), the ID mapping or
+  a file of the state deliveries changes
   (size and time of the delivery files are checked on every run),
 - the analysis wells or their (filled) ground elevations change: the level
   queries rerun, as they read only these wells and check the depth below
@@ -405,15 +428,20 @@ in `R/link.R`). Needs the package readxl.
 
 The decisions behind the data and methods (wells and linking, level checks,
 windows, spikes, usable wells, scenarios, workflow) are recorded in
-[`docs/adr/`](docs/adr/README.md), one file per decision, in the same format
-as in the other projects; flow charts of the methods (Mermaid, for Quarto)
+`docs/adr/`, one file per decision, in the same format as in the other
+projects. They are kept locally and not in the repository (git-ignored).
+Flow charts of the methods (Mermaid, for Quarto)
 are in [`docs/diagrams/`](docs/diagrams/README.md).
 
 ## Planned
 
-- Ground surface elevation: where `elev_gs` is still missing after the
-  filling, estimate it from the measuring point height of FARM (`elev_mp` in
-  `well_meta`) minus the median stick-up, flagged as estimated.
 - Estimated screens from the final depth, flagged as estimated: FARM has a
   column `endteufe__m_u__ansatzpunkt_` (screen depths are missing for most
   wells in BY, BW and ST).
+- A quality check of the ID linking: every link scored by independent
+  evidence (distance, metadata, identical level series), a search for
+  missed links without the ID, one-to-one checks and a reviewed sample.
+- BY linked to gw_base through the BDE table (Objektkennzahl to LGD number),
+  instead of the MENTOR "Nachlieferung".
+- A complete MV level export (the Excel file stops at the row limit).
+- Umlauts written out in IDs before the normalisation (`Jäg03`).

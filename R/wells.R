@@ -670,3 +670,20 @@ summarise_gwl_checks <- function(wells) {
       n_wells_affected = sum(wells$n_months_spike > 0, na.rm = TRUE)
     ))
 }
+
+# One row per analysis well: the columns of well_dtw (metadata, level source,
+# depths, flags), the step where the well drops out (dropout_step(), or
+# "Usable wells"), per scenario whether the well meets it (in_<id>), and its
+# scenario group (assign_scenario_groups(): the most selective scenario it
+# meets, "none" for usable wells meeting none, empty for unusable wells).
+well_results_table <- function(wells, scenario_wells, scenarios, spec) {
+  met <- scenario_wells |>
+    dplyr::select(well_id, scenario_id, selected) |>
+    dplyr::mutate(scenario_id = paste0("in_", scenario_id)) |>
+    tidyr::pivot_wider(names_from = scenario_id, values_from = selected)
+  groups <- dplyr::rename(assign_scenario_groups(scenario_wells, scenarios), scenario_group = scenario_id)
+  wells |>
+    dplyr::mutate(dropout_step = dropout_step(wells, spec), .after = well_id) |>
+    dplyr::left_join(met, by = "well_id") |>
+    dplyr::left_join(groups, by = "well_id")
+}

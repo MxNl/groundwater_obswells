@@ -200,17 +200,36 @@ plot_scenario <- function(s, points, scenario_wells, steps, germany, plot_config
   # distributions of the four properties, depth downwards on the y axis and
   # one column per property. Densities computed on the visible range only
   # (0 to depth_max): over the whole range of all wells (deep wells reach
-  # > 100 m) the curves would get edgy. Each curve scaled to its own maximum.
+  # > 100 m) the curves would get edgy. The curves are scaled to numbers of
+  # wells (density x wells, same bandwidth), relative to the maximum of the
+  # usable wells in each column: the selected wells are a subset, so their
+  # curve lies inside the grey one everywhere. plot_config$distribution_scale
+  # "sqrt" takes the square root of both (still inside, small scenarios
+  # better visible), "own" scales each curve to its own maximum.
   depth_max <- plot_config$distribution_max_m
+  scale <- plot_config$distribution_scale %||% "sqrt"
   props <- names(scenario_properties)
   half_width <- 0.44
-  density_shape <- function(values, column, which) {
+  curve <- function(values) {
     values <- values[!is.na(values)]
     if (length(values) < 3) {
       return(NULL)
     }
     d <- stats::density(values, bw = 0.3, from = 0, to = depth_max, n = 512)
-    width <- d$y / max(d$y) * 2 * half_width * 0.95
+    # wells per m, from the wells of the whole range (not only the visible part)
+    list(x = d$x, y = d$y * length(values))
+  }
+  density_shape <- function(values, column, which, reference) {
+    d <- curve(values)
+    if (is.null(d) || is.null(reference)) {
+      return(NULL)
+    }
+    rel <- switch(scale,
+      own = d$y / max(d$y),
+      sqrt = sqrt(d$y) / sqrt(max(reference$y)),
+      d$y / max(reference$y)
+    )
+    width <- rel * 2 * half_width * 0.95
     base <- column - half_width
     tibble::tibble(
       group = paste(which, column),
@@ -220,9 +239,10 @@ plot_scenario <- function(s, points, scenario_wells, steps, germany, plot_config
     )
   }
   shapes <- dplyr::bind_rows(lapply(seq_along(props), function(i) {
+    reference <- curve(usable[[props[i]]])
     dplyr::bind_rows(
-      density_shape(usable[[props[i]]], i, "usable"),
-      density_shape(usable[[props[i]]][usable$selected], i, "selected")
+      density_shape(usable[[props[i]]], i, "usable", reference),
+      density_shape(usable[[props[i]]][usable$selected], i, "selected", reference)
     )
   }))
   ticks <- dplyr::bind_rows(lapply(seq_along(props), function(i) {
@@ -286,6 +306,8 @@ plot_scenario <- function(s, points, scenario_wells, steps, germany, plot_config
     s$purpose, " Map: the ", colour_word("selected wells", colour),
     " among all usable wells (grey). Right: wells left after each criterion ",
     "and the distribution of the four properties by depth (grey: usable wells; ",
+    if (scale == "own") "each curve scaled to its own maximum; " else
+      paste0("curves in proportion to the number of wells", if (scale == "sqrt") " (square root)" else "", "; "),
     "shaded: allowed range, for the screen top the range the mean depth and ",
     "the screen rule allow together)."
   )
@@ -319,7 +341,7 @@ plot_scenarios <- function(scenarios, points, scenario_wells, steps, germany, pl
 # Flow chart ----------------------------------------------------------------------
 
 # The steps from the metadata to the usable wells (wells left and what drops
-# out), then per scenario its four criteria as boxes and the selected wells
+# out), then per scenario its five criteria as boxes and the selected wells
 # as the final box. Without subtitle: the boxes say what happens.
 plot_flowchart <- function(wells, scenarios, steps, spec, plot_config,
                            font = setup_plot_font(plot_config$font)) {
@@ -554,7 +576,7 @@ sankey_plot <- function(stages, colour, font, title = NULL, drop_colour = "grey7
 }
 
 # Sankey diagram from the metadata to the usable wells, and one per scenario
-# from the usable wells through its four criteria. Returns both paths.
+# from the usable wells through its five criteria. Returns both paths.
 plot_sankeys <- function(wells, scenarios, steps, spec, plot_config,
                          font = setup_plot_font(plot_config$font)) {
   setup_plot_font(plot_config$font)
