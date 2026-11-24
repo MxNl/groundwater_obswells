@@ -51,7 +51,13 @@ read_id_links <- function(path) {
 write_id_links <- function(links, path) {
   dir.create(dirname(path), showWarnings = FALSE, recursive = TRUE)
   tmp <- paste0(path, ".tmp")
-  utils::write.csv(links[names(id_links_template())], tmp, row.names = FALSE, na = "", fileEncoding = "UTF-8")
+  d <- links[names(id_links_template())]
+  # data.table writes much faster, where installed
+  if (requireNamespace("data.table", quietly = TRUE)) {
+    data.table::fwrite(d, tmp, na = "", bom = FALSE)
+  } else {
+    utils::write.csv(d, tmp, row.names = FALSE, na = "", fileEncoding = "UTF-8")
+  }
   file.rename(tmp, path)
   path
 }

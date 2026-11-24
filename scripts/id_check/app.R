@@ -119,31 +119,42 @@ ui <- fluidPage(
   )
 )
 
+# the well key of every row and candidate, computed once (not per decision)
+candidates <- check$candidates
+candidates$wk <- well_key(candidates)
+
 server <- function(input, output, session) {
+  start <- merge_id_links(check$items, read_id_links(links_path))
+  start$wk <- well_key(start)
+  # per well what does not change with the decisions: source, group, flag,
+  # and a fixed random rank for the order of the queue
+  set.seed(settings$seed)
+  well_info <- start |>
+    dplyr::summarise(
+      group = dplyr::first(group[!is.na(group)]),
+      flag = paste(unique(stats::na.omit(flag)), collapse = "; "),
+      .by = c(source, wk, state, farm_id)
+    ) |>
+    dplyr::mutate(rank = sample.int(dplyr::n()))
   rv <- reactiveValues(
-    links = merge_id_links(check$items, read_id_links(links_path)),
-    history = list(), skipped = character(0), saved = "not saved yet", armed = NA_character_
+    links = start, history = list(), skipped = character(0), saved = "not saved yet", armed = NA_character_
   )
 
-  # one row per well: group, flag, decided
+  # wells with a decision (any row not "auto")
+  decided_keys <- reactive(unique(rv$links$wk[rv$links$status != "auto"]))
+  # one row per well of the source: group, flag, decided
   wells <- reactive({
-    l <- rv$links[rv$links$source == input$source, ]
-    l$wk <- well_key(l)
-    l |>
-      dplyr::summarise(
-        group = dplyr::first(group[!is.na(group)]),
-        flag = paste(unique(stats::na.omit(flag)), collapse = "; "),
-        n_links = sum(!is.na(other_id) & rule != "no match" & !is.na(rule)),
-        decided = any(status != "auto"),
-        .by = c(wk, state, farm_id)
-      )
+    w <- well_info[well_info$source == input$source, ]
+    w$decided <- w$wk %in% decided_keys()
+    w
   })
 
   observe({
     w <- wells()
-    g <- w |>
-      dplyr::summarise(n = dplyr::n(), done = sum(decided), .by = group) |>
-      dplyr::arrange(group)
+    # base R: this runs after every decision
+    n <- table(w$group)
+    done <- tapply(w$decided, w$group, sum)
+    g <- data.frame(group = names(n), n = as.integer(n), done = as.integer(done[names(n)]))
     choices <- stats::setNames(g$group, paste0(g$group, "  (", g$done, "/", g$n, ")"))
     selected <- if (isolate(input$group) %in% g$group) isolate(input$group) else g$group[1]
     updateSelectInput(session, "group", choices = choices, selected = selected)
@@ -153,9 +164,7 @@ server <- function(input, output, session) {
   queue <- reactive({
     w <- wells()
     w <- w[w$group %in% input$group & !w$decided & !w$wk %in% rv$skipped, ]
-    set.seed(settings$seed)
-    w <- w[sample.int(nrow(w)), ]
-    w[order(w$flag == ""), ]
+    w[order(w$flag == "", w$rank), ]
   })
   current <- reactive({
     q <- queue()
@@ -166,23 +175,29 @@ server <- function(input, output, session) {
   options <- reactive({
     cur <- current()
     if (is.null(cur)) return(NULL)
-    l <- rv$links[well_key(rv$links) == cur$wk & !is.na(rv$links$other_id) & rv$links$status != "rejected", ]
+    l <- rv$links[rv$links$wk == cur$wk & !is.na(rv$links$other_id) & rv$links$status != "rejected", ]
     rule <- dplyr::transmute(l, kind = "rule link", other_id, other_id_used, other_column,
                              how = rule, distance_m, d_elev_gs, d_screen_top, d_screen_bot, flag)
-    cand <- check$candidates[check$candidates$source == input$source &
-                               paste(input$source, check$candidates$state, check$candidates$farm_id, sep = "\r") == cur$wk, ]
+    cand <- candidates[candidates$wk == cur$wk, ]
     cand <- dplyr::transmute(cand, kind = "candidate", other_id, other_id_used, other_column,
                              how = reason, distance_m, d_elev_gs, d_screen_top, d_screen_bot, flag = NA_character_)
     cand <- cand[!cand$other_id %in% rule$other_id, ]
     utils::head(dplyr::bind_rows(rule, cand), 9)
   })
 
+  # the file is written after the next well is on screen (onFlushed), so
+  # the writing does not delay it
+  write_later <- function(d, text) {
+    session$onFlushed(function() {
+      write_id_links(d, links_path)
+      rv$saved <- paste(text, format(Sys.time(), "%H:%M:%S"), "to", settings$links_file)
+    }, once = TRUE)
+  }
   save <- function(new) {
-    rv$history <- c(list(rv$links), utils::tail(rv$history, 49))
+    rv$history <- c(list(rv$links), utils::head(rv$history, 49))
     rv$links <- new
-    write_id_links(new, links_path)
-    rv$saved <- paste("saved", format(Sys.time(), "%H:%M:%S"), "to", settings$links_file)
-    updateTextInput(session, "note", value = "")
+    write_later(new, "saved")
+    if (nzchar(input$note)) updateTextInput(session, "note", value = "")
   }
   stamp <- function(d, rows, status) {
     d$status[rows] <- status
@@ -192,9 +207,9 @@ server <- function(input, output, session) {
   }
   # the row of a well without a link, added where missing
   none_row <- function(d, cur) {
-    i <- which(well_key(d) == cur$wk & is.na(d$other_id))
+    i <- which(d$wk == cur$wk & is.na(d$other_id))
     if (length(i) > 0) return(list(d = d, i = i[1]))
-    add <- d[which(well_key(d) == cur$wk)[1], ]
+    add <- d[which(d$wk == cur$wk)[1], ]
     add[, c("other_id", "other_id_used", "rule", "flag", "distance_m", "d_elev_gs", "d_screen_top", "d_screen_bot")] <- NA
     add$rule <- "no match"
     d <- dplyr::bind_rows(d, add)
@@ -205,7 +220,7 @@ server <- function(input, output, session) {
     cur <- current()
     if (is.null(cur)) return()
     d <- rv$links
-    mine <- which(well_key(d) == cur$wk)
+    mine <- which(d$wk == cur$wk)
     rule_rows <- mine[!is.na(d$other_id[mine]) & d$status[mine] != "rejected" & d$rule[mine] != "no match"]
     if (action == "confirm") {
       if (length(rule_rows) != 1) {
@@ -258,12 +273,10 @@ server <- function(input, output, session) {
     }
     rv$armed <- NA_character_
     d <- rv$links
-    rows <- which(well_key(d) %in% rest$wk & d$status == "auto")
+    rows <- which(d$wk %in% rest$wk & d$status == "auto")
     linked <- rows[!is.na(d$other_id[rows])]
-    one <- linked[well_key(d)[linked] %in% names(which(table(well_key(d)[linked]) == 1))]
-    has_cand <- paste(check$candidates$source, check$candidates$state, check$candidates$farm_id, sep = "\r")
-    none <- rows[is.na(d$other_id[rows]) & !well_key(d)[rows] %in% has_cand &
-                   !well_key(d)[rows] %in% well_key(d)[linked]]
+    one <- linked[d$wk[linked] %in% names(which(table(d$wk[linked]) == 1))]
+    none <- rows[is.na(d$other_id[rows]) & !d$wk[rows] %in% candidates$wk & !d$wk[rows] %in% d$wk[linked]]
     if (length(one) + length(none) == 0) {
       showNotification("Nothing to accept: the rest needs a look one by one.", type = "warning")
       return()
@@ -285,8 +298,7 @@ server <- function(input, output, session) {
     else if (k == "U" && length(rv$history) > 0) {
       rv$links <- rv$history[[1]]
       rv$history <- rv$history[-1]
-      write_id_links(rv$links, links_path)
-      rv$saved <- paste("undone, saved", format(Sys.time(), "%H:%M:%S"))
+      write_later(rv$links, "undone, saved")
     }
   })
 
@@ -363,9 +375,7 @@ server <- function(input, output, session) {
   ))
   output$conflicts <- renderTable(or_none(id_link_conflicts(rv$links)))
   output$summary <- renderTable({
-    l <- rv$links
-    l$wk <- well_key(l)
-    l |>
+    rv$links |>
       dplyr::summarise(status = if (any(status != "auto")) status[status != "auto"][1] else "auto",
                        .by = c(source, wk, state)) |>
       dplyr::count(source, state, status) |>
