@@ -371,6 +371,13 @@ list(
     plot_state_attrition(state_drop_out, scenarios, well_spec, plot_config, plot_font),
     format = "file"
   ),
+  # the same chain with the gains of each filling step (diverging colours)
+  tar_target(state_filling_table, state_filling(well_dtw)),
+  tar_target(
+    state_filling_plot,
+    plot_state_filling(state_filling_table, well_spec, level_config$neighbour_radius_m, plot_config, plot_font),
+    format = "file"
+  ),
   # Diagnostic sheets: n_per_group random wells from each group (selected by
   # a scenario, usable but not selected, not usable), per_page per page;
   # change seed for another sample

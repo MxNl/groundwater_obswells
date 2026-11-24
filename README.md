@@ -91,7 +91,11 @@ scenario and how its thresholds were fitted),
 with the thresholds from the settings),
 one `scenario_<id>.png` per scenario,
 `state_attrition.png` (per state: wells lost at each step, usable wells and
-wells per scenario) and `diagnostics/wells_NN.png` (diagnostic sheets of a
+wells per scenario), `state_filling.png` (the same chain with the wells
+gained by each filling step: ground elevation from gw_base or estimated,
+levels from the linked or a nearby gw_base well, screens from gw_base; lost
+in red, gained in teal, and how many usable wells need a filled value;
+table in `output/state_filling.csv`) and `diagnostics/wells_NN.png` (diagnostic sheets of a
 random sample of wells: monthly depths, removed spikes, mean window, mean,
 annual low and maximum depth, screen, and the result of each scenario;
 sample size and seed in `diagnostic_settings`).
