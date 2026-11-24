@@ -14,7 +14,7 @@ database. The groundwater levels come from the state deliveries and gw_base.
    install.packages(c(
      "targets", "odbc", "pool", "duckdb", "DBI", "dplyr", "tibble", "tidyr", "keyring",
      "sf", "ggplot2", "ggridges", "patchwork", "marquee", "scales", "ragg",
-     "systemfonts", "rnaturalearthdata", "withr", "readxl", "readr", "foreign"
+     "systemfonts", "rnaturalearthdata", "withr", "readxl", "readr", "foreign", "shiny"
    ))
    ```
 
@@ -146,6 +146,41 @@ measuring point `MS_MBPNN`, screen `MS_FOK`/`MS_FUK`, coordinates
 values are depths or elevations (m NN) is detected from the order of top and
 bottom and reported. The NI wells are then linked by ID like all others.
 Further states can be replaced the same way.
+
+### ID check (truth table of the links)
+
+The rules link by ID only. To check the links by hand, the pipeline builds
+`id_check_data` (`R/id_check.R`): every rule link between a FARM well and
+gw_base or the state series, with independent evidence (distance of the
+coordinates, differences of ground elevation and screens), the rule that
+made it (identical, after case/signs, state prefix or leading zeros, and
+the ID columns), and candidates for unlinked or flagged wells (within
+`search_radius_m`, or a similar ID in the same state: same digits, one ID
+with something added, one edit apart; similar IDs further than
+`max_candidate_distance_m` are left out). Checks: FARM wells with several
+matches, IDs matched by several FARM wells, IDs that are equal only after
+the normalisation. Settings in `id_check_settings`.
+
+The app goes through them by ID system (state and rule), flagged wells
+first, then a random sample; after `sample_per_group` (20) clean ones the
+rest of the ID system can be accepted at once (not the flagged ones):
+
+```r
+shiny::runApp("scripts/id_check")
+```
+
+Keys: `Enter`/`Space` confirm, `1`-`9` take an option (a rule link or a
+candidate), `X` reject, `N` no match, `S` skip, `U` undo, `A` accept the rest
+of the ID system. Every decision is saved at once to the truth table
+`config/id_links.csv` (git-ignored, as it holds well IDs): one row per FARM
+well, source and linked ID, also for wells without a link, with the status
+`auto` (rules, not checked), `confirmed`, `system_checked`,
+`linked_manually`, `rejected` or `no_match_confirmed`, the date, a note and
+the evidence. The pipeline reads it on every run: where it has a decision,
+the decision replaces the rule-based link (`id_check_gw_base`,
+`id_check_state_levels` in `well_meta`), elsewhere the rules apply.
+`output/id_check/` reports the wells per status, the checks and decisions
+that break one-to-one.
 
 Where FARM has no ground elevation, screen top or bottom or coordinates, the
 value of the linked gw_base well is used. A ground elevation still missing
@@ -345,7 +380,8 @@ columns used. The queries rerun when:
 - rows are added or deleted (row counts),
 - values in the gw_base metadata change (checksum over well ID, ground
   elevation, screen depths and coordinates): the metadata query reruns,
-- the FARM file, a separate state master data file (NI), the ID mapping or
+- the FARM file, a separate state master data file (NI), the ID mapping, the
+  decisions of the ID check or
   a file of the state deliveries changes
   (size and time of the delivery files are checked on every run),
 - the analysis wells or their (filled) ground elevations change: the level
@@ -442,9 +478,8 @@ are in [`docs/diagrams/`](docs/diagrams/README.md).
 - Estimated screens from the final depth, flagged as estimated: FARM has a
   column `endteufe__m_u__ansatzpunkt_` (screen depths are missing for most
   wells in BY, BW and ST).
-- A quality check of the ID linking: every link scored by independent
-  evidence (distance, metadata, identical level series), a search for
-  missed links without the ID, one-to-one checks and a reviewed sample.
+- ID check: comparing the level series of linked wells as further evidence
+  (identical series), not part of the app yet.
 - BY linked to gw_base through the BDE table (Objektkennzahl to LGD number),
   instead of the MENTOR "Nachlieferung".
 - A complete MV level export (the Excel file stops at the row limit).

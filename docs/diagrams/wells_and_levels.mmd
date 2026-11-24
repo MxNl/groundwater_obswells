@@ -34,11 +34,14 @@ flowchart TB
   st[("D5 · State level series")]:::data
   dl --> stb --> st
 
-  subgraph link ["Linking · ADR 2, 17, 27"]
+  subgraph link ["Linking · ADR 2, 17, 27, 30"]
     direction TB
     key("Key: state + ID without state prefix, signs and leading zeros"):::step
     cols("ID columns per source and state from the mapping (MV: messstellen_id2)"):::step
-    cols --> key
+    links[("Truth table of checked links, config/id_links.csv (ID check app)")]:::data
+    dec{{"A decision of the truth table replaces the rule link"}}:::rule
+    cols --> key --> dec
+    links --> dec
   end
 
   subgraph fill ["Metadata of each FARM well · ADR 1, 20"]
@@ -66,7 +69,7 @@ flowchart TB
   rep --> cols
   map --> cols
   gwmeta --> key
-  key --> farmv
+  dec --> farmv
   gwmeta --> gwv
   rep --> farmv
   mp --> meta

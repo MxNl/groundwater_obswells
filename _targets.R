@@ -122,6 +122,25 @@ list(
       )
     )
   ),
+  # ID check (R/id_check.R, app scripts/id_check/app.R): the truth table of
+  # checked links (git-ignored; read on every run, small), the links with
+  # their evidence and candidates for the app, and a report.
+  tar_target(
+    id_check_settings,
+    list(
+      links_file = "config/id_links.csv",
+      search_radius_m = 100,   # candidates within this distance
+      max_distance_m = 100,    # links further apart are flagged
+      max_elev_diff_m = 1,     # ground elevation or screens differing more are flagged
+      min_fuzzy_chars = 5,     # ID similarity only for IDs this long
+      max_edit = 1,            # at most this many edits between similar IDs
+      max_candidate_distance_m = 1000, # similar IDs further apart are not shown
+      n_candidates = 3,        # candidates shown per well
+      sample_per_group = 20,   # links to check per ID system before accepting the rest
+      seed = 1
+    )
+  ),
+  tar_target(id_links, read_id_links(id_check_settings$links_file), cue = tar_cue("always")),
   tar_target(farm_file, farm_config$file, format = "file"),
   tar_target(
     farm_state_files,
@@ -137,7 +156,7 @@ list(
   # (*_from: FARM, gw_base, estimated from measuring point, missing)
   tar_target(
     well_meta,
-    fill_farm_meta(farm_meta, gwbase_meta, id_mapping, well_config$crs, farm_config$stickup_min_pairs)
+    fill_farm_meta(farm_meta, gwbase_meta, id_mapping, well_config$crs, farm_config$stickup_min_pairs, id_links)
   ),
 
   # Levels of the analysis wells: three sources by priority ------------------------
@@ -167,7 +186,7 @@ list(
   # their rows are kept
   tar_target(
     state_levels_keep,
-    unique(stats::na.omit(farm_link_keys(farm_meta, id_mapping, "state_levels")$key))
+    unique(stats::na.omit(farm_state_levels_keys(farm_meta, id_mapping, id_links)$key))
   ),
   # size and time of every input file, on every run: changed or new
   # deliveries rebuild the state series
@@ -190,6 +209,7 @@ list(
     write_csv_file(summarise_state_level_wells(state_levels_raw), "output/state_levels_wells.csv"),
     format = "file"
   ),
+  tar_target(state_level_ids, state_levels_build$ids),
   tar_target(state_levels, prepare_state_levels(state_levels_raw, id_mapping)),
   tar_target(state_series, link_state_levels(state_levels, well_meta)),
   tar_target(level_counts_spec, level_count_spec(well_spec)),
@@ -221,6 +241,11 @@ list(
     choose_level_sources(well_meta, level_candidate_series, gwl_stats_candidates, well_spec)
   ),
   tar_target(well_meta_levels, add_level_sources(well_meta, level_sources)),
+  tar_target(
+    id_check_data,
+    check_id_links(farm_meta, gwbase_meta, state_level_ids, id_mapping, well_config$crs, id_check_settings)
+  ),
+  tar_target(id_check_report, write_id_check_report(id_check_data, id_links), format = "file"),
   # the joined and filled master table: one row per analysis well, the values
   # used, where each comes from, and the level source
   tar_target(

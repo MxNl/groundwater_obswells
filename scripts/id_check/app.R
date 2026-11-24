@@ -1,0 +1,331 @@
+# ID check: confirm or correct the links between FARM and the other sources ---------------
+#
+# Run from the project folder, after targets::tar_make() (it reads the target
+# id_check_data):
+#   shiny::runApp("scripts/id_check")
+# The decisions are written to the truth table (id_check_settings$links_file,
+# config/id_links.csv, git-ignored) after every key press; the pipeline uses
+# them on the next run. Keys:
+#   Enter / Space  confirm the link (the only rule link of the well)
+#   1-9            take option n (a rule link: confirmed; a candidate: linked by hand)
+#   X              reject the rule link(s)
+#   N              no match: the well has no counterpart in this source
+#   S              skip       U  undo       A  accept the rest of the ID system
+# A accepts the undecided wells of the group with exactly one rule link and
+# no flag ("system_checked"); in a "no match" group, those without
+# candidates ("no_match_confirmed"). Flagged wells are always checked one by one.
+
+library(shiny)
+
+root <- normalizePath(Sys.getenv("OBSWELLS_ROOT", file.path(getwd(), "..", "..")))
+source(file.path(root, "R", "link.R"), local = TRUE)
+source(file.path(root, "R", "id_check.R"), local = TRUE)
+check <- targets::tar_read(id_check_data, store = file.path(root, "_targets"))
+settings <- check$settings
+links_path <- file.path(root, settings$links_file)
+
+well_key <- function(d) paste(d$source, d$state, d$farm_id, sep = "\r")
+farm_values <- lapply(check$values, function(v) v$farm)
+other_values <- lapply(check$values, function(v) v$other)
+fmt <- function(x, digits = 2) ifelse(is.na(x), "", format(round(x, digits), nsmall = digits, trim = TRUE))
+esc <- function(x) htmltools::htmlEscape(ifelse(is.na(x), "", as.character(x)))
+
+ui <- fluidPage(
+  tags$head(
+    tags$style(HTML("
+      body { font-family: 'Noto Sans Display', 'Segoe UI', sans-serif; }
+      table.ids { border-collapse: collapse; width: 100%; font-size: 13px; }
+      table.ids th, table.ids td { padding: 4px 8px; border-bottom: 1px solid #e5e7eb; text-align: left; }
+      table.ids th { background: #f3f4f6; }
+      table.ids tr.farm td { background: #eef6fb; font-weight: 600; }
+      td.bad { background: #fde2dc; color: #9b2c16; font-weight: 600; }
+      .flag { color: #b8361e; font-weight: 600; }
+      .status { color: #4b5563; }
+      .keys code { font-size: 12px; }
+    ")),
+    tags$script(HTML("
+      $(document).on('keydown', function(e) {
+        if ($(e.target).is('input, textarea, select')) return;
+        var k = e.key;
+        if (k === ' ') k = 'Enter';
+        if (/^[1-9]$/.test(k) || ['Enter','x','X','n','N','s','S','u','U','a','A'].indexOf(k) >= 0) {
+          e.preventDefault();
+          Shiny.setInputValue('key', {k: k.toUpperCase(), t: Date.now()});
+        }
+      });
+    "))
+  ),
+  titlePanel("ID check"),
+  sidebarLayout(
+    sidebarPanel(
+      width = 3,
+      selectInput("source", "Source", c("gw_base", "state_levels")),
+      selectInput("group", "ID system (state \u00b7 rule)", NULL),
+      uiOutput("progress"),
+      textInput("note", "Note for the next decision"),
+      div(class = "keys",
+          HTML("<p><code>Enter</code>/<code>Space</code> confirm &middot; <code>1-9</code> take option &middot;
+                <code>X</code> reject &middot; <code>N</code> no match &middot; <code>S</code> skip &middot;
+                <code>U</code> undo &middot; <code>A</code> accept rest of the ID system</p>")),
+      tags$small(class = "status", textOutput("saved"))
+    ),
+    mainPanel(
+      width = 9,
+      tabsetPanel(
+        tabPanel("Review", uiOutput("well")),
+        tabPanel("Checks",
+                 h4("Several matches (rules)"), tableOutput("multiple"),
+                 h4("IDs equal only after the normalisation"), tableOutput("duplicates"),
+                 h4("Decisions that break one-to-one"), tableOutput("conflicts")),
+        tabPanel("Table", h4("Wells per status"), tableOutput("summary"),
+                 h4("Last decisions"), tableOutput("recent"))
+      )
+    )
+  )
+)
+
+server <- function(input, output, session) {
+  rv <- reactiveValues(
+    links = merge_id_links(check$items, read_id_links(links_path)),
+    history = list(), skipped = character(0), saved = "not saved yet", armed = NA_character_
+  )
+
+  # one row per well: group, flag, decided
+  wells <- reactive({
+    l <- rv$links[rv$links$source == input$source, ]
+    l$wk <- well_key(l)
+    l |>
+      dplyr::summarise(
+        group = dplyr::first(group[!is.na(group)]),
+        flag = paste(unique(stats::na.omit(flag)), collapse = "; "),
+        n_links = sum(!is.na(other_id) & rule != "no match" & !is.na(rule)),
+        decided = any(status != "auto"),
+        .by = c(wk, state, farm_id)
+      )
+  })
+
+  observe({
+    w <- wells()
+    g <- w |>
+      dplyr::summarise(n = dplyr::n(), done = sum(decided), .by = group) |>
+      dplyr::arrange(group)
+    choices <- stats::setNames(g$group, paste0(g$group, "  (", g$done, "/", g$n, ")"))
+    selected <- if (isolate(input$group) %in% g$group) isolate(input$group) else g$group[1]
+    updateSelectInput(session, "group", choices = choices, selected = selected)
+  })
+
+  # queue of the group: flagged wells first, then in a fixed random order
+  queue <- reactive({
+    w <- wells()
+    w <- w[w$group %in% input$group & !w$decided & !w$wk %in% rv$skipped, ]
+    set.seed(settings$seed)
+    w <- w[sample.int(nrow(w)), ]
+    w[order(w$flag == ""), ]
+  })
+  current <- reactive({
+    q <- queue()
+    if (nrow(q) == 0) NULL else q[1, ]
+  })
+
+  # options of the current well: its rule links, then the candidates
+  options <- reactive({
+    cur <- current()
+    if (is.null(cur)) return(NULL)
+    l <- rv$links[well_key(rv$links) == cur$wk & !is.na(rv$links$other_id) & rv$links$status != "rejected", ]
+    rule <- dplyr::transmute(l, kind = "rule link", other_id, other_id_used, other_column,
+                             how = rule, distance_m, d_elev_gs, d_screen_top, d_screen_bot, flag)
+    cand <- check$candidates[check$candidates$source == input$source &
+                               paste(input$source, check$candidates$state, check$candidates$farm_id, sep = "\r") == cur$wk, ]
+    cand <- dplyr::transmute(cand, kind = "candidate", other_id, other_id_used, other_column,
+                             how = reason, distance_m, d_elev_gs, d_screen_top, d_screen_bot, flag = NA_character_)
+    cand <- cand[!cand$other_id %in% rule$other_id, ]
+    utils::head(dplyr::bind_rows(rule, cand), 9)
+  })
+
+  save <- function(new) {
+    rv$history <- c(list(rv$links), utils::tail(rv$history, 49))
+    rv$links <- new
+    write_id_links(new, links_path)
+    rv$saved <- paste("saved", format(Sys.time(), "%H:%M:%S"), "to", settings$links_file)
+    updateTextInput(session, "note", value = "")
+  }
+  stamp <- function(d, rows, status) {
+    d$status[rows] <- status
+    d$checked_on[rows] <- format(Sys.Date())
+    if (nzchar(input$note)) d$note[rows] <- input$note
+    d
+  }
+  # the row of a well without a link, added where missing
+  none_row <- function(d, cur) {
+    i <- which(well_key(d) == cur$wk & is.na(d$other_id))
+    if (length(i) > 0) return(list(d = d, i = i[1]))
+    add <- d[which(well_key(d) == cur$wk)[1], ]
+    add[, c("other_id", "other_id_used", "rule", "flag", "distance_m", "d_elev_gs", "d_screen_top", "d_screen_bot")] <- NA
+    add$rule <- "no match"
+    d <- dplyr::bind_rows(d, add)
+    list(d = d, i = nrow(d))
+  }
+
+  decide <- function(action, option = NA) {
+    cur <- current()
+    if (is.null(cur)) return()
+    d <- rv$links
+    mine <- which(well_key(d) == cur$wk)
+    rule_rows <- mine[!is.na(d$other_id[mine]) & d$status[mine] != "rejected" & d$rule[mine] != "no match"]
+    if (action == "confirm") {
+      if (length(rule_rows) != 1) {
+        showNotification("Confirm needs exactly one rule link; take an option with 1-9.", type = "warning")
+        return()
+      }
+      d <- stamp(d, rule_rows, "confirmed")
+    } else if (action == "option") {
+      o <- options()
+      if (is.null(o) || option > nrow(o)) return()
+      pick <- o[option, ]
+      if (pick$kind == "rule link") {
+        chosen <- rule_rows[d$other_id[rule_rows] == pick$other_id][1]
+        d <- stamp(d, chosen, "confirmed")
+        d <- stamp(d, setdiff(rule_rows, chosen), "rejected")
+      } else {
+        d <- stamp(d, rule_rows, "rejected")
+        add <- d[mine[1], ]
+        add$other_id <- pick$other_id
+        add$other_id_used <- pick$other_id_used
+        add$other_column <- pick$other_column
+        add$rule <- paste("by hand:", pick$how)
+        add[, c("flag", "distance_m", "d_elev_gs", "d_screen_top", "d_screen_bot")] <-
+          pick[, c("flag", "distance_m", "d_elev_gs", "d_screen_top", "d_screen_bot")]
+        d <- dplyr::bind_rows(d, add)
+        d <- stamp(d, nrow(d), "linked_manually")
+      }
+    } else if (action == "reject") {
+      if (length(rule_rows) == 0) return()
+      d <- stamp(d, rule_rows, "rejected")
+    } else if (action == "no_match") {
+      d <- stamp(d, rule_rows, "rejected")
+      n <- none_row(d, cur)
+      d <- stamp(n$d, n$i, "no_match_confirmed")
+    }
+    save(d)
+  }
+
+  accept_group <- function() {
+    w <- wells()
+    g <- w[w$group %in% input$group, ]
+    rest <- g[!g$decided & g$flag == "", ]
+    if (nrow(rest) == 0) return()
+    # before the sample is done: only on a second press
+    if (sum(g$decided) < min(settings$sample_per_group, nrow(g)) && !identical(rv$armed, input$group)) {
+      rv$armed <- input$group
+      showNotification(sprintf("Only %d of %d sample wells checked. Press A again to accept the rest anyway.",
+                               sum(g$decided), settings$sample_per_group), type = "warning")
+      return()
+    }
+    rv$armed <- NA_character_
+    d <- rv$links
+    rows <- which(well_key(d) %in% rest$wk & d$status == "auto")
+    linked <- rows[!is.na(d$other_id[rows])]
+    one <- linked[well_key(d)[linked] %in% names(which(table(well_key(d)[linked]) == 1))]
+    has_cand <- paste(check$candidates$source, check$candidates$state, check$candidates$farm_id, sep = "\r")
+    none <- rows[is.na(d$other_id[rows]) & !well_key(d)[rows] %in% has_cand &
+                   !well_key(d)[rows] %in% well_key(d)[linked]]
+    if (length(one) + length(none) == 0) {
+      showNotification("Nothing to accept: the rest needs a look one by one.", type = "warning")
+      return()
+    }
+    d <- stamp(d, one, "system_checked")
+    d <- stamp(d, none, "no_match_confirmed")
+    save(d)
+    showNotification(paste(length(one), "links accepted,", length(none), "wells without match confirmed."))
+  }
+
+  observeEvent(input$key, {
+    k <- input$key$k
+    if (k == "ENTER") decide("confirm")
+    else if (grepl("^[1-9]$", k)) decide("option", as.integer(k))
+    else if (k == "X") decide("reject")
+    else if (k == "N") decide("no_match")
+    else if (k == "S" && !is.null(current())) rv$skipped <- c(rv$skipped, current()$wk)
+    else if (k == "A") accept_group()
+    else if (k == "U" && length(rv$history) > 0) {
+      rv$links <- rv$history[[1]]
+      rv$history <- rv$history[-1]
+      write_id_links(rv$links, links_path)
+      rv$saved <- paste("undone, saved", format(Sys.time(), "%H:%M:%S"))
+    }
+  })
+
+  output$progress <- renderUI({
+    w <- wells()
+    g <- w[w$group %in% input$group, ]
+    done <- sum(g$decided)
+    left_flagged <- sum(!g$decided & g$flag != "")
+    hint <- if (done >= settings$sample_per_group && left_flagged == 0 && any(!g$decided)) {
+      tags$p(tags$b("Sample done: press A to accept the rest of this ID system."))
+    }
+    tagList(
+      tags$p(sprintf("%d of %d wells decided; %d flagged still open.", done, nrow(g), left_flagged)),
+      tags$p(sprintf("Sample: %d of %d.", min(done, settings$sample_per_group), settings$sample_per_group)),
+      hint
+    )
+  })
+
+  output$well <- renderUI({
+    cur <- current()
+    if (is.null(cur)) return(tags$p("Nothing left in this ID system (skipped wells come back after a restart)."))
+    fv <- farm_values[[input$source]]
+    f <- fv[match(paste(cur$state, cur$farm_id), paste(fv$state, fv$farm_id)), ]
+    o <- options()
+    ov <- other_values[[input$source]]
+    v <- ov[match(o$other_id, ov$other_id), ]
+    bad <- function(x, limit) ifelse(!is.na(x) & abs(x) > limit, " class='bad'", "")
+    head_row <- sprintf(
+      "<tr class='farm'><td>FARM</td><td>%s</td><td>%s</td><td></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td></td><td></td><td></td><td></td></tr>",
+      esc(cur$farm_id), esc(norm_id(cur$farm_id)), fmt(f$elev_gs), fmt(f$elev_mp), fmt(f$screen_top),
+      fmt(f$screen_bot), fmt(f$x, 0), fmt(f$y, 0)
+    )
+    rows <- if (is.null(o) || nrow(o) == 0) "" else paste(sprintf(
+      "<tr><td>%d &middot; %s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td%s>%s</td><td%s>%s</td><td%s>%s</td><td%s>%s</td></tr>",
+      seq_len(nrow(o)), esc(o$kind), esc(o$other_id_used), esc(norm_id(o$other_id_used)), esc(o$how),
+      fmt(v$elev_gs), fmt(v$screen_top), fmt(v$screen_bot), fmt(v$x, 0), fmt(v$y, 0),
+      bad(o$distance_m, settings$max_distance_m), fmt(o$distance_m, 0),
+      bad(o$d_elev_gs, settings$max_elev_diff_m), fmt(o$d_elev_gs),
+      bad(o$d_screen_top, settings$max_elev_diff_m), fmt(o$d_screen_top),
+      bad(o$d_screen_bot, settings$max_elev_diff_m), fmt(o$d_screen_bot)
+    ), collapse = "")
+    tagList(
+      h3(sprintf("%s  %s", cur$state, cur$farm_id)),
+      if (cur$flag != "") tags$p(class = "flag", cur$flag),
+      if (is.null(o) || nrow(o) == 0) tags$p("No rule link and no candidate: N confirms that there is no match."),
+      HTML(paste0(
+        "<table class='ids'><tr><th>#</th><th>ID as written</th><th>normalised</th><th>rule / reason</th>",
+        "<th>ground elev.</th><th>meas. point</th><th>screen top</th><th>screen bottom</th><th>x</th><th>y</th>",
+        "<th>distance m</th><th>&Delta; ground</th><th>&Delta; top</th><th>&Delta; bottom</th></tr>",
+        head_row, rows, "</table>"
+      )),
+      tags$p(class = "status", "Values in m (elevations m a.s.l., screens m below ground, coordinates EPSG 25832); ",
+             "\u0394 = FARM minus the other source; red: beyond the limits of id_check_settings.")
+    )
+  })
+
+  output$saved <- renderText(rv$saved)
+  output$multiple <- renderTable(check$checks$multiple[check$checks$multiple$source == input$source, ])
+  output$duplicates <- renderTable(check$checks$duplicates[check$checks$duplicates$side %in% c("FARM", input$source), ])
+  output$conflicts <- renderTable(id_link_conflicts(rv$links))
+  output$summary <- renderTable({
+    l <- rv$links
+    l$wk <- well_key(l)
+    l |>
+      dplyr::summarise(status = if (any(status != "auto")) status[status != "auto"][1] else "auto",
+                       .by = c(source, wk, state)) |>
+      dplyr::count(source, state, status) |>
+      tidyr::pivot_wider(names_from = status, values_from = n, values_fill = 0)
+  })
+  output$recent <- renderTable({
+    l <- rv$links[rv$links$status != "auto", ]
+    l <- l[order(l$checked_on, decreasing = TRUE), c("source", "state", "farm_id", "other_id", "rule", "status", "checked_on", "note")]
+    utils::head(l, 50)
+  })
+}
+
+shinyApp(ui, server)

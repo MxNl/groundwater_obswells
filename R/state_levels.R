@@ -509,6 +509,9 @@ build_state_levels <- function(cfg, inputs = NULL, keep = NULL) {
   }
   states <- intersect(cfg$states %||% names(state_level_readers), names(state_level_readers))
   parts <- list()
+  # all wells as read, before keeping only those linked to FARM (for the ID
+  # check: candidates for unlinked FARM wells)
+  id_parts <- list()
   for (st in states) {
     message("State levels: reading ", st, " ...")
     notes <- character(0)
@@ -533,6 +536,14 @@ build_state_levels <- function(cfg, inputs = NULL, keep = NULL) {
     ids <- utils::head(unique(stats::na.omit(part$messstellen_id)), 5)
     alt <- if ("id_alt" %in% names(part)) utils::head(unique(stats::na.omit(part$id_alt)), 3) else character(0)
     ids_example <- paste(c(ids, if (length(alt) > 0) paste0("id_alt: ", paste(alt, collapse = ", "))), collapse = ", ")
+    id_parts[[st]] <- tibble::tibble(
+      state = st, messstellen_id = as.character(part$messstellen_id),
+      id_alt = if ("id_alt" %in% names(part)) as.character(part$id_alt) else NA_character_,
+      gok_m_nhn = if ("gok_m_nhn" %in% names(part)) as.numeric(part$gok_m_nhn) else NA_real_
+    ) |>
+      dplyr::filter(!is.na(messstellen_id)) |>
+      dplyr::summarise(id_alt = dplyr::first(stats::na.omit(id_alt)),
+                       gok_m_nhn = stats::median(gok_m_nhn, na.rm = TRUE), .by = c(state, messstellen_id))
     if (!is.null(keep)) {
       id_alt <- if ("id_alt" %in% names(part)) part$id_alt else NA_character_
       part <- part[state_id_key(st, part$messstellen_id) %in% keep | state_id_key(st, id_alt) %in% keep, ]
@@ -563,7 +574,11 @@ build_state_levels <- function(cfg, inputs = NULL, keep = NULL) {
     dplyr::filter(!(from_mentor & any(!from_mentor)), .by = c(state, messstellen_id)) |>
     dplyr::select(-from_mentor) |>
     dplyr::arrange(state, messstellen_id, source, datum)
-  list(levels = levels, log = log)
+  ids <- dplyr::bind_rows(c(list(tibble::tibble(
+    state = character(), messstellen_id = character(), id_alt = character(), gok_m_nhn = numeric()
+  )), unname(id_parts)))
+  ids$gok_m_nhn[is.nan(ids$gok_m_nhn)] <- NA_real_
+  list(levels = levels, log = log, ids = ids)
 }
 
 # Wells of the state series, as in the script's overview: per well the

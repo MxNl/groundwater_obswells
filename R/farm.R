@@ -196,9 +196,13 @@ farm_link_keys <- function(farm, mapping, source) {
 #             point" (elev_gs only), "missing in both", "missing, not in
 #             gw_base"
 #   coords_epsg_from: how the FARM coordinates were transformed
+#   id_check_gw_base, id_check_state_levels: status of the link in the ID
+#             check's truth table (`id_links`, read_id_links(); "auto": by the
+#             rules, not checked)
 # `gwbase`: fetch_well_meta() (coordinates in EPSG `crs`; NULL: guessed),
-# with the gw_base ID columns of the mapping.
-fill_farm_meta <- function(farm, gwbase, mapping, crs = NULL, stickup_min_pairs = 10) {
+# with the gw_base ID columns of the mapping. Where the truth table has a
+# decision, it replaces the rule-based link (R/id_check.R).
+fill_farm_meta <- function(farm, gwbase, mapping, crs = NULL, stickup_min_pairs = 10, id_links = NULL) {
   gw_xy <- coords_to_25832(gwbase$x, gwbase$y, crs %||% NA)
   gwbase$x <- gw_xy$x
   gwbase$y <- gw_xy$y
@@ -223,6 +227,25 @@ fill_farm_meta <- function(farm, gwbase, mapping, crs = NULL, stickup_min_pairs 
     hit <- farm_ids %in% unique_ids
     gw_row[no_state[hit]] <- match(farm_ids[hit], id_only)
   }
+  # decisions of the ID check
+  id_check <- rep("auto", nrow(farm))
+  if (!is.null(id_links) && nrow(id_links) > 0) {
+    d <- id_link_decisions(farm, id_links, "gw_base")
+    rule_other <- as.character(gwbase$well_id[gw_row])
+    rej <- !is.na(gw_row) & paste(farm$state, farm$farm_id, rule_other, sep = "\r") %in%
+      paste(d$rejected$state, d$rejected$farm_id, d$rejected$other_id, sep = "\r")
+    gw_row[rej | d$no_match] <- NA_integer_
+    id_check[rej] <- "rejected"
+    id_check[d$no_match] <- "no_match_confirmed"
+    has <- !is.na(d$accepted)
+    gw_row[has] <- match(d$accepted[has], as.character(gwbase$well_id))
+    id_check[has] <- d$accepted_status[has]
+    lost <- has & is.na(gw_row)
+    if (any(lost)) {
+      warning("ID links: ", sum(lost), " accepted gw_base IDs not found in the metadata, e.g. ",
+              paste(utils::head(d$accepted[lost], 3), collapse = ", "), call. = FALSE)
+    }
+  }
   gw <- gwbase[gw_row, ]
   linked <- !is.na(gw_row)
   source_of <- function(farm_value, gw_value) {
@@ -234,17 +257,21 @@ fill_farm_meta <- function(farm, gwbase, mapping, crs = NULL, stickup_min_pairs 
     )
   }
   farm_xy <- coords_to_25832(farm$x, farm$y, farm$epsg)
+  sl <- farm_state_levels_keys(farm, mapping, id_links)
   out <- tibble::tibble(
     well_id = dplyr::coalesce(gw$well_id, paste0(dplyr::coalesce(farm$state, "unknown"), "_", farm$farm_id)),
     farm_id = farm$farm_id,
     state = farm$state,
     in_gw_base = linked,
     gwbase_link = dplyr::case_when(
+      linked & id_check %in% id_accept_status ~ paste0("ID check (", id_check, ")"),
+      id_check == "no_match_confirmed" ~ "none (ID check: no match)",
+      id_check == "rejected" ~ "none (ID check: rule link rejected)",
       linked ~ paste0("ID (", m$farm_column, " = ", m$other_column, ")"),
       m$link == "none" ~ paste0("none (mapping: ", dplyr::coalesce(m$note, "not linkable"), ")"),
       .default = "ID not found in gw_base"
     ),
-    state_levels_key = farm_link_keys(farm, mapping, "state_levels")$key,
+    state_levels_key = sl$key,
     elev_gs = dplyr::coalesce(farm$elev_gs, gw$elev_gs),
     elev_mp = farm$elev_mp,
     screen_top = dplyr::coalesce(farm$screen_top, gw$screen_top),
@@ -255,7 +282,9 @@ fill_farm_meta <- function(farm, gwbase, mapping, crs = NULL, stickup_min_pairs 
     screen_top_from = source_of(farm$screen_top, gw$screen_top),
     screen_bot_from = source_of(farm$screen_bot, gw$screen_bot),
     coords_from = source_of(farm_xy$x, gw$x),
-    coords_epsg_from = farm_xy$from
+    coords_epsg_from = farm_xy$from,
+    id_check_gw_base = id_check,
+    id_check_state_levels = sl$status
   )
   out <- dplyr::filter(out, !is.na(farm_id))
   estimate_elev_from_mp(out, stickup_min_pairs)

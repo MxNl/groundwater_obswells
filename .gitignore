@@ -13,6 +13,9 @@ output/
 *.csv
 # configuration tables are tracked
 !config/*.csv
+# the truth table of the ID check holds well IDs: kept locally
+config/id_links.csv
+config/id_links.csv.tmp
 *.parquet
 *.duckdb
 *.duckdb.wal
