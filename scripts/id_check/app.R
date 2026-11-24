@@ -11,6 +11,9 @@
 #   X              reject the rule link(s)
 #   N              no match: the well has no counterpart in this source
 #   S              skip       U  undo       A  accept the rest of the ID system
+#   B              back: show the last decided well again (again: the one
+#                  before); a new decision replaces the old one, S returns
+#                  to the queue and keeps the old one
 # A accepts the undecided wells of the group with exactly one rule link and
 # no flag ("system_checked"); in a "no match" group, those without
 # candidates ("no_match_confirmed"). Flagged wells are always checked one by one.
@@ -77,7 +80,7 @@ ui <- fluidPage(
         if ($(e.target).is('input, textarea, select')) return;
         var k = e.key;
         if (k === ' ') k = 'Enter';
-        if (/^[1-9]$/.test(k) || ['Enter','x','X','n','N','s','S','u','U','a','A'].indexOf(k) >= 0) {
+        if (/^[1-9]$/.test(k) || ['Enter','x','X','n','N','s','S','u','U','a','A','b','B'].indexOf(k) >= 0) {
           e.preventDefault();
           Shiny.setInputValue('key', {k: k.toUpperCase(), t: Date.now()});
         }
@@ -92,10 +95,16 @@ ui <- fluidPage(
       selectInput("group", "ID system (state \u00b7 rule)", NULL),
       uiOutput("progress"),
       textInput("note", "Note for the next decision"),
+      div(
+        style = "margin-bottom: 10px;",
+        actionButton("back", "\u25c0 Back to last decision (B)", onclick = "this.blur();"),
+        actionButton("forward", "Queue (S)", onclick = "this.blur();")
+      ),
       div(class = "keys",
           HTML("<p><code>Enter</code>/<code>Space</code> confirm &middot; <code>1-9</code> take option &middot;
                 <code>X</code> reject &middot; <code>N</code> no match &middot; <code>S</code> skip &middot;
-                <code>U</code> undo &middot; <code>A</code> accept rest of the ID system</p>")),
+                <code>B</code> back to the last decision &middot; <code>U</code> undo &middot;
+                <code>A</code> accept rest of the ID system</p>")),
       tags$small(class = "status", textOutput("saved"))
     ),
     mainPanel(
@@ -137,8 +146,12 @@ server <- function(input, output, session) {
     ) |>
     dplyr::mutate(rank = sample.int(dplyr::n()))
   rv <- reactiveValues(
-    links = start, history = list(), skipped = character(0), saved = "not saved yet", armed = NA_character_
+    links = start, history = list(), skipped = character(0), saved = "not saved yet", armed = NA_character_,
+    # decisions one by one, newest first: the well and its rows before the
+    # decision; back_pos > 0: that entry is shown again (pinned)
+    log = list(), back_pos = 0L
   )
+  pinned <- reactive(if (rv$back_pos > 0) rv$log[[rv$back_pos]] else NULL)
 
   # wells with a decision (any row not "auto")
   decided_keys <- reactive(unique(rv$links$wk[rv$links$status != "auto"]))
@@ -167,6 +180,8 @@ server <- function(input, output, session) {
     w[order(w$flag == "", w$rank), ]
   })
   current <- reactive({
+    p <- pinned()
+    if (!is.null(p)) return(well_info[well_info$wk == p$wk, ][1, ])
     q <- queue()
     if (nrow(q) == 0) NULL else q[1, ]
   })
@@ -175,7 +190,9 @@ server <- function(input, output, session) {
   options <- reactive({
     cur <- current()
     if (is.null(cur)) return(NULL)
-    l <- rv$links[rv$links$wk == cur$wk & !is.na(rv$links$other_id) & rv$links$status != "rejected", ]
+    # a well shown again: the options as before its decision
+    l <- if (!is.null(pinned())) pinned()$before else rv$links[rv$links$wk == cur$wk, ]
+    l <- l[!is.na(l$other_id) & l$status != "rejected", ]
     rule <- dplyr::transmute(l, kind = "rule link", other_id, other_id_used, other_column,
                              how = rule, distance_m, d_elev_gs, d_screen_top, d_screen_bot, flag)
     cand <- candidates[candidates$wk == cur$wk, ]
@@ -220,6 +237,9 @@ server <- function(input, output, session) {
     cur <- current()
     if (is.null(cur)) return()
     d <- rv$links
+    # a well shown again: back to its rows before the old decision first
+    before <- if (!is.null(pinned())) pinned()$before else d[d$wk == cur$wk, ]
+    if (!is.null(pinned())) d <- dplyr::bind_rows(d[d$wk != cur$wk, ], before)
     mine <- which(d$wk == cur$wk)
     rule_rows <- mine[!is.na(d$other_id[mine]) & d$status[mine] != "rejected" & d$rule[mine] != "no match"]
     if (action == "confirm") {
@@ -256,6 +276,9 @@ server <- function(input, output, session) {
       n <- none_row(d, cur)
       d <- stamp(n$d, n$i, "no_match_confirmed")
     }
+    rv$log <- c(list(list(wk = cur$wk, source = cur$source, group = cur$group, before = before)),
+                utils::head(rv$log, 199))
+    rv$back_pos <- 0L
     save(d)
   }
 
@@ -287,17 +310,35 @@ server <- function(input, output, session) {
     showNotification(paste(length(one), "links accepted,", length(none), "wells without match confirmed."))
   }
 
+  # back: the last decided well (each further press one more back), with
+  # source and ID system switched to it
+  go_back <- function() {
+    if (rv$back_pos >= length(rv$log)) {
+      showNotification("No earlier decision in this session.", type = "warning")
+      return()
+    }
+    rv$back_pos <- rv$back_pos + 1L
+    e <- rv$log[[rv$back_pos]]
+    if (!identical(input$source, e$source)) updateSelectInput(session, "source", selected = e$source)
+    if (!identical(input$group, e$group)) updateSelectInput(session, "group", selected = e$group)
+  }
+  observeEvent(input$back, go_back())
+  observeEvent(input$forward, rv$back_pos <- 0L)
+
   observeEvent(input$key, {
     k <- input$key$k
     if (k == "ENTER") decide("confirm")
     else if (grepl("^[1-9]$", k)) decide("option", as.integer(k))
     else if (k == "X") decide("reject")
     else if (k == "N") decide("no_match")
+    else if (k == "S" && rv$back_pos > 0) rv$back_pos <- 0L
     else if (k == "S" && !is.null(current())) rv$skipped <- c(rv$skipped, current()$wk)
+    else if (k == "B") go_back()
     else if (k == "A") accept_group()
     else if (k == "U" && length(rv$history) > 0) {
       rv$links <- rv$history[[1]]
       rv$history <- rv$history[-1]
+      rv$back_pos <- 0L
       write_later(rv$links, "undone, saved")
     }
   })
@@ -320,10 +361,11 @@ server <- function(input, output, session) {
   output$well <- renderUI({
     cur <- current()
     if (is.null(cur)) return(tags$p("Nothing left in this ID system (skipped wells come back after a restart)."))
-    fv <- farm_values[[input$source]]
+    src <- cur$source
+    fv <- farm_values[[src]]
     f <- fv[match(paste(cur$state, cur$farm_id), paste(fv$state, fv$farm_id)), ]
     o <- options()
-    ov <- other_values[[input$source]]
+    ov <- other_values[[src]]
     v <- ov[match(o$other_id, ov$other_id), ]
     # green within the limits of id_check_settings, red beyond, none if unknown
     cls <- function(x, limit) ifelse(is.na(x), "", ifelse(abs(x) > limit, " class='bad'", " class='good'"))
@@ -337,7 +379,7 @@ server <- function(input, output, session) {
     rows <- if (is.null(o) || nrow(o) == 0) "" else paste(sprintf(
       paste0("<tr><td>%d &middot; %s &middot; %s</td><td>%s</td><td>%s</td><td>%s</td><td%s>%s</td><td></td>",
              "<td%s>%s</td><td%s>%s</td><td%s>%s</td><td%s>%s</td><td%s>%s</td><td%s>%s</td><td%s>%s</td><td%s>%s</td></tr>"),
-      seq_len(nrow(o)), esc(input$source), esc(o$kind),
+      seq_len(nrow(o)), esc(src), esc(o$kind),
       id_diff_html(rep(cur$farm_id, nrow(o)), o$other_id_used),
       id_diff_html(rep(norm_id(cur$farm_id), nrow(o)), norm_id(o$other_id_used)), esc(o$how),
       cls(o$d_elev_gs, lim_m), fmt(v$elev_gs),
@@ -350,7 +392,19 @@ server <- function(input, output, session) {
     ), collapse = "")
     tagList(
       h3(sprintf("%s  %s", cur$state, cur$farm_id)),
-      tags$p(class = "status", sprintf("First row: the FARM well; below: rule links and candidates in %s.", input$source)),
+      if (!is.null(pinned())) {
+        now <- rv$links[rv$links$wk == cur$wk & rv$links$status != "auto", ]
+        tags$div(
+          style = "background: #fff4d6; padding: 6px 10px; margin-bottom: 8px; border-radius: 4px;",
+          tags$b(sprintf("Shown again (%d back). ", rv$back_pos)),
+          paste0(
+            "Decision so far: ",
+            paste(sprintf("%s%s", now$status, ifelse(is.na(now$other_id), "", paste0(" ", now$other_id))), collapse = "; "),
+            ". A new decision replaces it; S or 'Queue' keeps it and returns to the queue."
+          )
+        )
+      },
+      tags$p(class = "status", sprintf("First row: the FARM well; below: rule links and candidates in %s.", src)),
       if (cur$flag != "") tags$p(class = "flag", cur$flag),
       if (is.null(o) || nrow(o) == 0) tags$p("No rule link and no candidate: N confirms that there is no match."),
       HTML(paste0(

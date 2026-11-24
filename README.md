@@ -177,7 +177,9 @@ beyond the limits.
 
 Keys: `Enter`/`Space` confirm, `1`-`9` take an option (a rule link or a
 candidate), `X` reject, `N` no match, `S` skip, `U` undo, `A` accept the rest
-of the ID system. Every decision is saved at once to the truth table
+of the ID system, `B` (or the button "Back to last decision") shows the last
+decided well again, each further press one more back: a new decision
+replaces the old one, `S` (or "Queue") keeps it and returns to the queue. Every decision is saved at once to the truth table
 `config/id_links.csv` (git-ignored, as it holds well IDs): one row per FARM
 well, source and linked ID, also for wells without a link, with the status
 `auto` (rules, not checked), `confirmed`, `system_checked`,
