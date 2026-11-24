@@ -169,6 +169,12 @@ rest of the ID system can be accepted at once (not the flagged ones):
 shiny::runApp("scripts/id_check")
 ```
 
+Each well is one table: the FARM well in the first row, below it the rule
+links and candidates of the source chosen on the left. The IDs are compared
+character by character with the FARM ID (green the same, red different or
+added, a red dot for a missing character), the values green within and red
+beyond the limits.
+
 Keys: `Enter`/`Space` confirm, `1`-`9` take an option (a rule link or a
 candidate), `X` reject, `N` no match, `S` skip, `U` undo, `A` accept the rest
 of the ID system. Every decision is saved at once to the truth table

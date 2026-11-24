@@ -27,6 +27,32 @@ links_path <- file.path(root, settings$links_file)
 well_key <- function(d) paste(d$source, d$state, d$farm_id, sep = "\r")
 farm_values <- lapply(check$values, function(v) v$farm)
 other_values <- lapply(check$values, function(v) v$other)
+# The characters of `b` coloured against `a` (edit operations of adist()):
+# same in green, substituted or added in red, characters of `a` missing in
+# `b` as a red dot.
+id_diff_html <- function(a, b) {
+  vapply(seq_along(b), function(i) {
+    x <- as.character(a[i])
+    y <- as.character(b[i])
+    if (is.na(y) || !nzchar(y)) return("")
+    if (is.na(x)) return(htmltools::htmlEscape(y))
+    ops <- strsplit(attr(utils::adist(x, y, counts = TRUE), "trafos")[1], "")[[1]]
+    chars <- strsplit(y, "")[[1]]
+    j <- 0
+    out <- character(0)
+    for (op in ops) {
+      if (op == "D") {
+        out <- c(out, "<span class='diff'>\u00b7</span>")
+        next
+      }
+      j <- j + 1
+      cls <- if (op == "M") "same" else "diff"
+      out <- c(out, sprintf("<span class='%s'>%s</span>", cls, htmltools::htmlEscape(chars[j])))
+    }
+    paste(out, collapse = "")
+  }, character(1))
+}
+
 fmt <- function(x, digits = 2) ifelse(is.na(x), "", format(round(x, digits), nsmall = digits, trim = TRUE))
 esc <- function(x) htmltools::htmlEscape(ifelse(is.na(x), "", as.character(x)))
 
@@ -39,6 +65,9 @@ ui <- fluidPage(
       table.ids th { background: #f3f4f6; }
       table.ids tr.farm td { background: #eef6fb; font-weight: 600; }
       td.bad { background: #fde2dc; color: #9b2c16; font-weight: 600; }
+      td.good { background: #dcf3e6; color: #17603a; }
+      span.same { color: #17803d; font-weight: 600; }
+      span.diff { color: #c0391b; font-weight: 700; text-decoration: underline; }
       .flag { color: #b8361e; font-weight: 600; }
       .status { color: #4b5563; }
       .keys code { font-size: 12px; }
@@ -74,10 +103,16 @@ ui <- fluidPage(
       tabsetPanel(
         tabPanel("Review", uiOutput("well")),
         tabPanel("Checks",
+                 tags$p(class = "status", "For the source selected on the left (IDs equal after the normalisation: ",
+                        "also within FARM)."),
                  h4("Several matches (rules)"), tableOutput("multiple"),
                  h4("IDs equal only after the normalisation"), tableOutput("duplicates"),
                  h4("Decisions that break one-to-one"), tableOutput("conflicts")),
-        tabPanel("Table", h4("Wells per status"), tableOutput("summary"),
+        tabPanel("Table",
+                 h4("FARM wells per source, state and status"),
+                 tags$p(class = "status", "Each FARM well counted once per source, under its decision; ",
+                        "auto = not checked yet (linked or not linked by the rules)."),
+                 tableOutput("summary"),
                  h4("Last decisions"), tableOutput("recent"))
       )
     )
@@ -278,23 +313,32 @@ server <- function(input, output, session) {
     o <- options()
     ov <- other_values[[input$source]]
     v <- ov[match(o$other_id, ov$other_id), ]
-    bad <- function(x, limit) ifelse(!is.na(x) & abs(x) > limit, " class='bad'", "")
+    # green within the limits of id_check_settings, red beyond, none if unknown
+    cls <- function(x, limit) ifelse(is.na(x), "", ifelse(abs(x) > limit, " class='bad'", " class='good'"))
+    lim_m <- settings$max_elev_diff_m
+    lim_d <- settings$max_distance_m
     head_row <- sprintf(
       "<tr class='farm'><td>FARM</td><td>%s</td><td>%s</td><td></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td></td><td></td><td></td><td></td></tr>",
       esc(cur$farm_id), esc(norm_id(cur$farm_id)), fmt(f$elev_gs), fmt(f$elev_mp), fmt(f$screen_top),
       fmt(f$screen_bot), fmt(f$x, 0), fmt(f$y, 0)
     )
     rows <- if (is.null(o) || nrow(o) == 0) "" else paste(sprintf(
-      "<tr><td>%d &middot; %s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td%s>%s</td><td%s>%s</td><td%s>%s</td><td%s>%s</td></tr>",
-      seq_len(nrow(o)), esc(o$kind), esc(o$other_id_used), esc(norm_id(o$other_id_used)), esc(o$how),
-      fmt(v$elev_gs), fmt(v$screen_top), fmt(v$screen_bot), fmt(v$x, 0), fmt(v$y, 0),
-      bad(o$distance_m, settings$max_distance_m), fmt(o$distance_m, 0),
-      bad(o$d_elev_gs, settings$max_elev_diff_m), fmt(o$d_elev_gs),
-      bad(o$d_screen_top, settings$max_elev_diff_m), fmt(o$d_screen_top),
-      bad(o$d_screen_bot, settings$max_elev_diff_m), fmt(o$d_screen_bot)
+      paste0("<tr><td>%d &middot; %s &middot; %s</td><td>%s</td><td>%s</td><td>%s</td><td%s>%s</td><td></td>",
+             "<td%s>%s</td><td%s>%s</td><td%s>%s</td><td%s>%s</td><td%s>%s</td><td%s>%s</td><td%s>%s</td><td%s>%s</td></tr>"),
+      seq_len(nrow(o)), esc(input$source), esc(o$kind),
+      id_diff_html(rep(cur$farm_id, nrow(o)), o$other_id_used),
+      id_diff_html(rep(norm_id(cur$farm_id), nrow(o)), norm_id(o$other_id_used)), esc(o$how),
+      cls(o$d_elev_gs, lim_m), fmt(v$elev_gs),
+      cls(o$d_screen_top, lim_m), fmt(v$screen_top), cls(o$d_screen_bot, lim_m), fmt(v$screen_bot),
+      cls(o$distance_m, lim_d), fmt(v$x, 0), cls(o$distance_m, lim_d), fmt(v$y, 0),
+      cls(o$distance_m, lim_d), fmt(o$distance_m, 0),
+      cls(o$d_elev_gs, lim_m), fmt(o$d_elev_gs),
+      cls(o$d_screen_top, lim_m), fmt(o$d_screen_top),
+      cls(o$d_screen_bot, lim_m), fmt(o$d_screen_bot)
     ), collapse = "")
     tagList(
       h3(sprintf("%s  %s", cur$state, cur$farm_id)),
+      tags$p(class = "status", sprintf("First row: the FARM well; below: rule links and candidates in %s.", input$source)),
       if (cur$flag != "") tags$p(class = "flag", cur$flag),
       if (is.null(o) || nrow(o) == 0) tags$p("No rule link and no candidate: N confirms that there is no match."),
       HTML(paste0(
@@ -304,14 +348,20 @@ server <- function(input, output, session) {
         head_row, rows, "</table>"
       )),
       tags$p(class = "status", "Values in m (elevations m a.s.l., screens m below ground, coordinates EPSG 25832); ",
-             "\u0394 = FARM minus the other source; red: beyond the limits of id_check_settings.")
+             "\u0394 = FARM minus the other source. IDs: characters as in the FARM ID in green, different or added ",
+             "in red, missing ones as a red dot. Values: green within, red beyond the limits of id_check_settings ",
+             "(", lim_d, " m apart, ", lim_m, " m difference).")
     )
   })
 
   output$saved <- renderText(rv$saved)
-  output$multiple <- renderTable(check$checks$multiple[check$checks$multiple$source == input$source, ])
-  output$duplicates <- renderTable(check$checks$duplicates[check$checks$duplicates$side %in% c("FARM", input$source), ])
-  output$conflicts <- renderTable(id_link_conflicts(rv$links))
+  # an empty check says so, instead of an empty table
+  or_none <- function(d) if (nrow(d) == 0) data.frame(result = "none found") else d
+  output$multiple <- renderTable(or_none(check$checks$multiple[check$checks$multiple$source == input$source, ]))
+  output$duplicates <- renderTable(or_none(
+    check$checks$duplicates[check$checks$duplicates$side %in% c("FARM", input$source), ]
+  ))
+  output$conflicts <- renderTable(or_none(id_link_conflicts(rv$links)))
   output$summary <- renderTable({
     l <- rv$links
     l$wk <- well_key(l)
