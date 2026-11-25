@@ -282,32 +282,50 @@ server <- function(input, output, session) {
     save(d)
   }
 
-  accept_group <- function() {
+  # what A would accept in the group: wells not decided, not flagged, with
+  # exactly one rule link (-> system_checked) or, without link, without
+  # candidates (-> no_match_confirmed); the row numbers and the reason when
+  # it is nothing
+  acceptable <- function() {
     w <- wells()
     g <- w[w$group %in% input$group, ]
-    rest <- g[!g$decided & g$flag == "", ]
-    if (nrow(rest) == 0) return()
-    # before the sample is done: only on a second press
-    if (sum(g$decided) < min(settings$sample_per_group, nrow(g)) && !identical(rv$armed, input$group)) {
-      rv$armed <- input$group
-      showNotification(sprintf("Only %d of %d sample wells checked. Press A again to accept the rest anyway.",
-                               sum(g$decided), settings$sample_per_group), type = "warning")
-      return()
-    }
-    rv$armed <- NA_character_
+    open <- g[!g$decided, ]
+    rest <- open[open$flag == "", ]
     d <- rv$links
     rows <- which(d$wk %in% rest$wk & d$status == "auto")
     linked <- rows[!is.na(d$other_id[rows])]
     one <- linked[d$wk[linked] %in% names(which(table(d$wk[linked]) == 1))]
     none <- rows[is.na(d$other_id[rows]) & !d$wk[rows] %in% candidates$wk & !d$wk[rows] %in% d$wk[linked]]
-    if (length(one) + length(none) == 0) {
-      showNotification("Nothing to accept: the rest needs a look one by one.", type = "warning")
+    why <- if (nrow(open) == 0) {
+      "all wells of this ID system are decided"
+    } else if (nrow(rest) == 0) {
+      sprintf("all %d open wells are flagged and need a look one by one", nrow(open))
+    } else {
+      sprintf("the %d open unflagged wells have several rule links or candidates and need a look one by one",
+              nrow(rest))
+    }
+    list(g = g, one = one, none = none, n = length(unique(d$wk[c(one, none)])), why = why)
+  }
+
+  accept_group <- function() {
+    a <- acceptable()
+    if (a$n == 0) {
+      showNotification(paste0("A accepts nothing here: ", a$why, "."), type = "warning", duration = 8)
       return()
     }
-    d <- stamp(d, one, "system_checked")
-    d <- stamp(d, none, "no_match_confirmed")
+    g <- a$g
+    # before the sample is done: only on a second press
+    if (sum(g$decided) < min(settings$sample_per_group, nrow(g)) && !identical(rv$armed, input$group)) {
+      rv$armed <- input$group
+      showNotification(sprintf("Only %d of %d sample wells checked. Press A again to accept %d wells anyway.",
+                               sum(g$decided), settings$sample_per_group, a$n), type = "warning", duration = 8)
+      return()
+    }
+    rv$armed <- NA_character_
+    d <- stamp(rv$links, a$one, "system_checked")
+    d <- stamp(d, a$none, "no_match_confirmed")
     save(d)
-    showNotification(paste(length(one), "links accepted,", length(none), "wells without match confirmed."))
+    showNotification(paste(length(a$one), "links accepted,", length(a$none), "wells without match confirmed."))
   }
 
   # back: the last decided well (each further press one more back), with
@@ -348,13 +366,17 @@ server <- function(input, output, session) {
     g <- w[w$group %in% input$group, ]
     done <- sum(g$decided)
     left_flagged <- sum(!g$decided & g$flag != "")
-    hint <- if (done >= settings$sample_per_group && left_flagged == 0 && any(!g$decided)) {
-      tags$p(tags$b("Sample done: press A to accept the rest of this ID system."))
-    }
+    a <- acceptable()
+    sample_done <- done >= min(settings$sample_per_group, nrow(g))
     tagList(
       tags$p(sprintf("%d of %d wells decided; %d flagged still open.", done, nrow(g), left_flagged)),
       tags$p(sprintf("Sample: %d of %d.", min(done, settings$sample_per_group), settings$sample_per_group)),
-      hint
+      if (a$n > 0) {
+        tags$p(if (sample_done) tags$b(sprintf("A accepts the %d remaining unflagged wells.", a$n)) else
+          sprintf("A would accept %d unflagged wells (after the sample).", a$n))
+      } else if (any(!g$decided)) {
+        tags$p(class = "status", paste0("A accepts nothing here: ", a$why, "."))
+      }
     )
   })
 
