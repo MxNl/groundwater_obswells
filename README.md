@@ -147,6 +147,15 @@ values are depths or elevations (m NN) is detected from the order of top and
 bottom and reported. The NI wells are then linked by ID like all others.
 Further states can be replaced the same way.
 
+HE coordinates: the FARM table converted the HE Gauss-Krueger coordinates
+(DHDN) to UTM without the datum shift, so all HE wells lay about 150 m
+north-east of their position (checked against the HE master data of the
+state). `farm_config$coord_fixes` (`HE = "dhdn_as_etrs89"`) reads them back
+to the DHDN positions and transforms them properly; the log reports the
+wells and the median shift. Other states can be checked in
+`output/id_check/coordinate_offsets_per_state.csv` (median offset of FARM
+against gw_base per state, and how many links point the same way).
+
 ### ID check (truth table of the links)
 
 The rules link by ID only. To check the links by hand, the pipeline builds
@@ -187,8 +196,10 @@ well, source and linked ID, also for wells without a link, with the status
 the evidence. The pipeline reads it on every run: where it has a decision,
 the decision replaces the rule-based link (`id_check_gw_base`,
 `id_check_state_levels` in `well_meta`), elsewhere the rules apply.
-`output/id_check/` reports the wells per status, the checks and decisions
-that break one-to-one.
+`output/id_check/` reports the wells per status, the checks, decisions
+that break one-to-one, and the median coordinate offset of FARM against
+gw_base per state (a systematic shift in one direction points to a datum or
+CRS error, see HE above; also in the app's Checks tab).
 
 Where FARM has no ground elevation, screen top or bottom or coordinates, the
 value of the linked gw_base well is used. A ground elevation still missing

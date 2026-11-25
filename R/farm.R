@@ -170,6 +170,45 @@ replace_farm_states <- function(farm, state_files, paths) {
   farm
 }
 
+# Corrects known errors in the FARM coordinates per state
+# (farm_config$coord_fixes, e.g. list(HE = "dhdn_as_etrs89")). The
+# coordinates are returned in EPSG 25832.
+#   dhdn_as_etrs89  the coordinates were made from DHDN positions (Gauss-
+#                   Krueger) as if they were ETRS89, without the datum shift
+#                   (about 150 m in Hessen): they are read back to those
+#                   positions and transformed properly from DHDN to ETRS89.
+fix_farm_coords <- function(farm, fixes) {
+  if (length(fixes) == 0) return(farm)
+  for (st in names(fixes)) {
+    rows <- which(farm$state %in% st & !is.na(farm$x) & !is.na(farm$y))
+    if (length(rows) == 0) next
+    fix <- fixes[[st]]
+    if (!identical(fix, "dhdn_as_etrs89")) {
+      stop("farm_config$coord_fixes: unknown fix \"", fix, "\" for ", st, call. = FALSE)
+    }
+    xy <- coords_to_25832(farm$x[rows], farm$y[rows], farm$epsg[rows])
+    ok <- !is.na(xy$x) & !is.na(xy$y)
+    fixed <- undo_dhdn_as_etrs89(xy$x[ok], xy$y[ok])
+    farm$x[rows[ok]] <- fixed[, 1]
+    farm$y[rows[ok]] <- fixed[, 2]
+    farm$epsg[rows[ok]] <- "25832"
+    shift <- stats::median(sqrt((fixed[, 1] - xy$x[ok])^2 + (fixed[, 2] - xy$y[ok])^2))
+    message("FARM ", st, ": coordinates of ", sum(ok), " wells corrected (", fix, "), median shift ",
+            round(shift), " m.")
+  }
+  farm
+}
+
+# EPSG 25832 coordinates that were made from DHDN longitude/latitude as if
+# it were ETRS89: back to longitude/latitude (GRS80), taken as DHDN (EPSG
+# 4314) and transformed to EPSG 25832. Returns a matrix x, y.
+undo_dhdn_as_etrs89 <- function(x, y) {
+  pts <- sf::st_as_sf(data.frame(x = x, y = y), coords = c("x", "y"), crs = 25832)
+  ll <- sf::st_coordinates(sf::st_transform(pts, 4258))
+  dhdn <- sf::st_as_sf(data.frame(lon = ll[, 1], lat = ll[, 2]), coords = c("lon", "lat"), crs = 4314)
+  sf::st_coordinates(sf::st_transform(dhdn, 25832))
+}
+
 # The key of each FARM record for `source` ("state ID" with the FARM column
 # of the mapping; NA where the mapping says "none" or the ID is empty), and
 # the mapping rows used.

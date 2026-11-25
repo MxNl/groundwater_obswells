@@ -116,7 +116,12 @@ ui <- fluidPage(
                         "also within FARM)."),
                  h4("Several matches (rules)"), tableOutput("multiple"),
                  h4("IDs equal only after the normalisation"), tableOutput("duplicates"),
-                 h4("Decisions that break one-to-one"), tableOutput("conflicts")),
+                 h4("Decisions that break one-to-one"), tableOutput("conflicts"),
+                 h4("Coordinate offset FARM minus gw_base, per state (median)"),
+                 tags$p(class = "status", "same_direction: share of links within 10\u00b0 of the median direction. ",
+                        "A distance well above 0 with a high share points to a systematic shift (datum or CRS), ",
+                        "not to single wrong wells."),
+                 tableOutput("offsets")),
         tabPanel("Table",
                  h4("FARM wells per source, state and status"),
                  tags$p(class = "status", "Each FARM well counted once per source, under its decision; ",
@@ -450,6 +455,7 @@ server <- function(input, output, session) {
     check$checks$duplicates[check$checks$duplicates$side %in% c("FARM", input$source), ]
   ))
   output$conflicts <- renderTable(or_none(id_link_conflicts(rv$links)))
+  output$offsets <- renderTable(or_none(check$checks$offsets %||% data.frame()))
   output$summary <- renderTable({
     rv$links |>
       dplyr::summarise(status = if (any(status != "auto")) status[status != "auto"][1] else "auto",

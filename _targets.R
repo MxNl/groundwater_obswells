@@ -106,6 +106,10 @@ list(
         x = "x", y = "y", epsg = "epsg"
       ),
       stickup_min_pairs = 10,
+      # known errors in the FARM coordinates per state (fix_farm_coords()):
+      # HE was converted from Gauss-Krueger (DHDN) to UTM without the datum
+      # shift, about 150 m off (checked against the HE master data)
+      coord_fixes = list(HE = "dhdn_as_etrs89"),
       # states whose FARM records are replaced by a separate master data file
       # (replace_farm_states()): NI has only hashed IDs and no coordinates in
       # the FARM table. Screens: "below ground", "m NN" or "auto".
@@ -150,7 +154,8 @@ list(
   tar_target(
     farm_meta,
     read_farm_meta(farm_file, farm_config, id_mapping) |>
-      replace_farm_states(farm_config$state_files, farm_state_files)
+      replace_farm_states(farm_config$state_files, farm_state_files) |>
+      fix_farm_coords(farm_config$coord_fixes)
   ),
   # one row per FARM well: the values used and where they come from
   # (*_from: FARM, gw_base, estimated from measuring point, missing)

@@ -301,8 +301,11 @@ check_id_links <- function(farm, gwbase, state_ids, mapping, crs, settings) {
                          id_rule_step(pairs$farm_id_used, pairs$other_id_used), pairs$how)
     oe <- other[[sources[[src]]$elev]]
     ev <- function(fi, oi) {
+      has_xy <- "x25832" %in% names(other)
       tibble::tibble(
-        distance_m = if (!"x25832" %in% names(other)) NA_real_ else
+        dx = if (has_xy) farm$x25832[fi] - other$x25832[oi] else NA_real_,
+        dy = if (has_xy) farm$y25832[fi] - other$y25832[oi] else NA_real_,
+        distance_m = if (!has_xy) NA_real_ else
           sqrt((farm$x25832[fi] - other$x25832[oi])^2 + (farm$y25832[fi] - other$y25832[oi])^2),
         d_elev_gs = farm$elev_gs[fi] - oe[oi],
         d_screen_top = if (sources[[src]]$screens) farm$screen_top[fi] - other$screen_top[oi] else NA_real_,
@@ -412,9 +415,39 @@ check_id_links <- function(farm, gwbase, state_ids, mapping, crs, settings) {
     items = dplyr::bind_rows(items),
     candidates = dplyr::bind_rows(candidates),
     values = values,
-    checks = list(multiple = dplyr::bind_rows(checks_multi), duplicates = dplyr::bind_rows(checks_dup)),
+    checks = list(
+      multiple = dplyr::bind_rows(checks_multi), duplicates = dplyr::bind_rows(checks_dup),
+      offsets = id_coord_offsets(dplyr::bind_rows(items))
+    ),
     settings = settings
   )
+}
+
+# Offset of the FARM coordinates against the linked gw_base wells, per
+# state: median dx, dy (FARM minus gw_base), distance and direction, and the
+# share of links within 10 degrees of the median direction. A large share
+# with a distance well above 0 means a systematic shift (e.g. a datum
+# error), not single wrong wells.
+id_coord_offsets <- function(items) {
+  d <- items[items$source == "gw_base" & !is.na(items$dx) & !is.na(items$dy), ]
+  if (nrow(d) == 0) {
+    return(tibble::tibble(state = character(), links = integer(), dx_m = numeric(), dy_m = numeric(),
+                          distance_m = numeric(), direction_deg = numeric(), same_direction = numeric()))
+  }
+  d |>
+    dplyr::mutate(angle = atan2(dy, dx) * 180 / pi) |>
+    dplyr::summarise(
+      links = dplyr::n(),
+      dx_m = round(stats::median(dx), 1),
+      dy_m = round(stats::median(dy), 1),
+      distance_m = round(stats::median(sqrt(dx^2 + dy^2)), 1),
+      direction_deg = round(atan2(stats::median(dy), stats::median(dx)) * 180 / pi),
+      # angles within 10 degrees of the median direction (only meaningful
+      # where the distance is more than a few metres)
+      same_direction = round(mean(abs(((angle - direction_deg + 180) %% 360) - 180) <= 10), 2),
+      .by = state
+    ) |>
+    dplyr::arrange(dplyr::desc(distance_m))
 }
 
 # Decisions that break the one-to-one rule: a FARM well with several
@@ -455,6 +488,7 @@ write_id_check_report <- function(check, links, dir = "output/id_check") {
     write_csv_file(status, file.path(dir, "link_status.csv")),
     write_csv_file(check$checks$multiple, file.path(dir, "multiple_matches.csv")),
     write_csv_file(check$checks$duplicates, file.path(dir, "duplicates_after_normalisation.csv")),
+    write_csv_file(check$checks$offsets, file.path(dir, "coordinate_offsets_per_state.csv")),
     write_csv_file(id_link_conflicts(merged), file.path(dir, "decision_conflicts.csv"))
   )
 }

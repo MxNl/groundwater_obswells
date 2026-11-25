@@ -26,6 +26,7 @@ flowchart TB
   farm[("D1 · FARM master data")]:::data
   ni[("NI master data, NI_Stammdaten.xlsx")]:::data
   rep("NI records of FARM replaced by the NI file (FARM: hashed IDs, no coordinates)"):::step
+  fixc("HE coordinates corrected: DHDN datum shift missing in FARM"):::step
   map[("D2 · ID mapping per source and state, config/id_mapping.csv")]:::data
   gwmeta[("D3 · gw_base metadata, tbl_meta_well_import")]:::data
   gwl[("D4 · gw_base levels, tbl_gwl_raw")]:::data
@@ -66,12 +67,12 @@ flowchart TB
 
   farm --> rep
   ni --> rep
-  rep --> cols
+  rep --> fixc --> cols
   map --> cols
   gwmeta --> key
   dec --> farmv
   gwmeta --> gwv
-  rep --> farmv
+  fixc --> farmv
   mp --> meta
   meta --> p1
   st --> p1
