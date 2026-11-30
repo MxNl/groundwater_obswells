@@ -178,6 +178,12 @@ replace_farm_states <- function(farm, state_files, paths) {
 #                   (about 150 m in Hessen): they are read back to those
 #                   positions and transformed properly from DHDN to ETRS89.
 fix_farm_coords <- function(farm, fixes) {
+  # the coordinates as delivered, for the report of the corrections
+  if (is.null(farm$x_orig)) {
+    farm$x_orig <- farm$x
+    farm$y_orig <- farm$y
+    farm$epsg_orig <- farm$epsg
+  }
   if (length(fixes) == 0) return(farm)
   for (st in names(fixes)) {
     rows <- which(farm$state %in% st & !is.na(farm$x) & !is.na(farm$y))

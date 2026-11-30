@@ -310,6 +310,10 @@ check_id_links <- function(farm, gwbase, state_ids, mapping, crs, settings, scre
   fxy <- coords_to_25832(farm$x, farm$y, farm$epsg)
   farm$x25832 <- fxy$x
   farm$y25832 <- fxy$y
+  # as delivered, before the corrections of the pipeline (fix_farm_coords())
+  oxy <- if (is.null(farm$x_orig)) fxy else coords_to_25832(farm$x_orig, farm$y_orig, farm$epsg_orig)
+  farm$x25832_orig <- oxy$x
+  farm$y25832_orig <- oxy$y
   gxy <- coords_to_25832(gwbase$x, gwbase$y, crs %||% NA)
   gwbase$x25832 <- gxy$x
   gwbase$y25832 <- gxy$y
@@ -346,7 +350,12 @@ check_id_links <- function(farm, gwbase, state_ids, mapping, crs, settings, scre
           sqrt((farm$x25832[fi] - other$x25832[oi])^2 + (farm$y25832[fi] - other$y25832[oi])^2),
         d_elev_gs = farm$elev_gs[fi] - oe[oi],
         d_screen_top = if (sources[[src]]$screens) sc(fi, oi)$top else NA_real_,
-        d_screen_bot = if (sources[[src]]$screens) sc(fi, oi)$bot else NA_real_
+        d_screen_bot = if (sources[[src]]$screens) sc(fi, oi)$bot else NA_real_,
+        # as delivered: FARM coordinates and screens before the corrections
+        distance_raw_m = if (!has_xy) NA_real_ else
+          sqrt((farm$x25832_orig[fi] - other$x25832[oi])^2 + (farm$y25832_orig[fi] - other$y25832[oi])^2),
+        d_screen_top_raw = if (sources[[src]]$screens) farm$screen_top[fi] - other$screen_top[oi] else NA_real_,
+        d_screen_bot_raw = if (sources[[src]]$screens) farm$screen_bot[fi] - other$screen_bot[oi] else NA_real_
       )
     }
     # screen differences after the screen checks of the pipeline
@@ -420,7 +429,17 @@ check_id_links <- function(farm, gwbase, state_ids, mapping, crs, settings, scre
                    (!is.na(d_screen_bot) & abs(d_screen_bot) > settings$max_elev_diff_m),
                  "screens differ; ", "")
         ),
-        flag = dplyr::na_if(sub("; $", "", flag), "")
+        flag = dplyr::na_if(sub("; $", "", flag), ""),
+        # the evidence reasons in the data as delivered (before the corrections)
+        flag_raw = paste0(
+          ifelse(!is.na(distance_raw_m) & distance_raw_m > settings$max_distance_m,
+                 paste0(round(distance_raw_m), " m apart; "), ""),
+          ifelse(!is.na(d_elev_gs) & abs(d_elev_gs) > settings$max_elev_diff_m, "ground elevation differs; ", ""),
+          ifelse((!is.na(d_screen_top_raw) & abs(d_screen_top_raw) > settings$max_elev_diff_m) |
+                   (!is.na(d_screen_bot_raw) & abs(d_screen_bot_raw) > settings$max_elev_diff_m),
+                 "screens differ; ", "")
+        ),
+        flag_raw = dplyr::na_if(sub("; $", "", flag_raw), "")
       )
     items[[src]] <- it
 
@@ -448,7 +467,8 @@ check_id_links <- function(farm, gwbase, state_ids, mapping, crs, settings, scre
     values[[src]] <- list(
       farm = tibble::tibble(farm_index = seq_len(nrow(farm)), farm_id = farm$farm_id, state = farm$state,
                             elev_gs = farm$elev_gs, elev_mp = farm$elev_mp, screen_top = farm$screen_top,
-                            screen_bot = farm$screen_bot, x = farm$x25832, y = farm$y25832),
+                            screen_bot = farm$screen_bot, x = farm$x25832, y = farm$y25832,
+                            x_orig = farm$x25832_orig, y_orig = farm$y25832_orig),
       other = tibble::tibble(other_index = seq_len(nrow(other)), other_id = as.character(other[[other_col]]),
                              state = other$state, elev_gs = oe,
                              screen_top = if (sources[[src]]$screens) other$screen_top else NA_real_,
@@ -524,111 +544,6 @@ id_link_conflicts <- function(links) {
   )
 }
 
-# The flagged links for the state authorities: per FARM well, source and
-# reason one row, sorted by state and reason. For decided links the flag and
-# evidence at the decision (as first flagged), with the decision and note;
-# links not decided yet with the current flag. With the FARM values and
-# those of the linked well.
-# `known`: what the pipeline knows about the causes (id_known_causes()):
-# the coordinate fixes per state and the screen issues per well.
-id_flagged_report <- function(check, links, known = NULL) {
-  merged <- merge_id_links(check$items, links)
-  d <- merged |>
-    dplyr::mutate(
-      decided = status != "auto",
-      flag_shown = dplyr::if_else(decided, flag_decided, flag),
-      evidence = dplyr::if_else(decided, evidence_decided, id_evidence_text(merged))
-    ) |>
-    dplyr::filter(!is.na(flag_shown), nzchar(flag_shown), !is.na(other_id))
-  if (nrow(d) == 0) {
-    return(tibble::tibble(state = character(), reason = character(), detail = character()))
-  }
-  d$reason_list <- strsplit(d$flag_shown, "; ", fixed = TRUE)
-  d <- tidyr::unnest_longer(d, reason_list, values_to = "detail")
-  d$reason <- sub("^[0-9]+ m apart$", "coordinates apart", d$detail)
-  fv <- dplyr::bind_rows(lapply(names(check$values), function(s) {
-    dplyr::mutate(check$values[[s]]$farm, source = s)
-  })) |> dplyr::distinct(source, state, farm_id, .keep_all = TRUE)
-  ov <- dplyr::bind_rows(lapply(names(check$values), function(s) {
-    dplyr::mutate(check$values[[s]]$other, source = s)
-  })) |> dplyr::distinct(source, other_id, .keep_all = TRUE)
-  d |>
-    dplyr::left_join(dplyr::select(fv, source, state, farm_id, farm_elev_gs = elev_gs, farm_elev_mp = elev_mp,
-                                   farm_screen_top = screen_top, farm_screen_bot = screen_bot,
-                                   farm_x = x, farm_y = y),
-                     by = c("source", "state", "farm_id")) |>
-    dplyr::left_join(dplyr::select(ov, source, other_id, other_elev_gs = elev_gs, other_screen_top = screen_top,
-                                   other_screen_bot = screen_bot, other_x = x, other_y = y),
-                     by = c("source", "other_id")) |>
-    id_known_causes(known, check$settings) |>
-    dplyr::transmute(
-      state, reason, detail, known_cause, to_check_by_state, source, farm_id, farm_id_used,
-      other_id = other_id_used, rule, decision = status, checked_on, note, evidence,
-      evidence_now = id_evidence_text(dplyr::pick(distance_m, d_elev_gs, d_screen_top, d_screen_bot)),
-      all_reasons = flag_shown,
-      farm_elev_gs, farm_elev_mp, farm_screen_top, farm_screen_bot,
-      other_elev_gs, other_screen_top, other_screen_bot,
-      farm_x = round(farm_x), farm_y = round(farm_y), other_x = round(other_x), other_y = round(other_y)
-    ) |>
-    dplyr::arrange(state, reason, source, farm_id)
-}
-
-# Known causes of flags, for the report to the states (column known_cause),
-# and whether the state should check the row (to_check_by_state):
-#   coordinates apart, in a state with the coordinate fix "dhdn_as_etrs89":
-#     the FARM conversion without the DHDN datum shift; resolved if the
-#     current distance (after the fix) is within max_distance_m
-#   screens differ, where the pipeline corrected the screens of the well
-#     (screen_issue): below the measuring point, or length 0; resolved if
-#     the current screen differences are within max_elev_diff_m
-# Other rows have no known cause and are for the state to check.
-# `known`: list(coord_fixes = farm_config$coord_fixes, screens = well_meta
-# with state, farm_id, screen_issue). Expects the columns of the report in
-# progress (state, reason, farm_id, distance_m, d_screen_top, d_screen_bot).
-id_known_causes <- function(d, known, settings) {
-  d$known_cause <- NA_character_
-  resolved <- rep(FALSE, nrow(d))
-  if (!is.null(known)) {
-    fixes <- known$coord_fixes %||% list()
-    dhdn <- names(fixes)[vapply(fixes, identical, logical(1), "dhdn_as_etrs89")]
-    coord <- d$reason == "coordinates apart" & d$state %in% dhdn
-    near <- !is.na(d$distance_m) & d$distance_m <= settings$max_distance_m
-    d$known_cause[coord] <- paste0(
-      "FARM converted the state's Gauss-Krueger coordinates (DHDN, EPSG 31467) to UTM (ETRS89, EPSG 25832) ",
-      "without the datum shift DHDN to ETRS89, which puts the wells about 150 m north-east; corrected in the ",
-      "pipeline. ",
-      # checked for HE only (ADR 31)
-      ifelse(d$state[coord] == "HE",
-             "The HE master data label these values ETRS89, but they are DHDN Gauss-Krueger (EPSG 31467). ", ""),
-      ifelse(near[coord],
-             paste0("After the correction ", round(d$distance_m[coord]), " m apart: resolved."),
-             paste0("After the correction still ", ifelse(is.na(d$distance_m[coord]), "?", round(d$distance_m[coord])),
-                    " m apart: a real deviation, to be checked by the state."))
-    )
-    resolved[coord] <- near[coord]
-    if (!is.null(known$screens)) {
-      s <- known$screens
-      issue <- s$screen_issue[match(paste(d$state, d$farm_id), paste(s$state, s$farm_id))]
-      issue[is.na(issue)] <- ""
-      scr <- d$reason == "screens differ" & nzchar(issue)
-      lim <- settings$max_elev_diff_m
-      ok <- (is.na(d$d_screen_top) | abs(d$d_screen_top) <= lim) & (is.na(d$d_screen_bot) | abs(d$d_screen_bot) <= lim)
-      text <- ifelse(grepl("below measuring point", issue),
-                     "FARM screens given below the measuring point instead of below ground; corrected by the stick-up.",
-                     ifelse(grepl("FARM screen length 0", issue),
-                            "FARM screen top equals bottom (length 0); FARM screens dropped, gw_base used where valid.",
-                            ifelse(grepl("gw_base screen length 0", issue),
-                                   "gw_base screen top equals bottom (length 0); gw_base screens dropped.",
-                                   paste0("Screens corrected in the pipeline: ", issue, "."))))
-      d$known_cause[scr] <- paste(text[scr], ifelse(ok[scr], "After the correction the screens agree: resolved.",
-                                                    "After the correction they still differ: to be checked by the state."))
-      resolved[scr] <- ok[scr]
-    }
-  }
-  d$to_check_by_state <- ifelse(resolved, "no", "yes")
-  d
-}
-
 # Report of the pipeline (output/id_check/): links per source, state and
 # status (auto = not checked yet), the checks and the conflicts of the
 # decisions. Returns the paths.
@@ -649,8 +564,9 @@ write_id_check_report <- function(check, links, dir = "output/id_check", known =
     write_csv_file(check$checks$multiple, file.path(dir, "multiple_matches.csv")),
     write_csv_file(check$checks$duplicates, file.path(dir, "duplicates_after_normalisation.csv")),
     write_csv_file(check$checks$offsets, file.path(dir, "coordinate_offsets_per_state.csv")),
-    # for the state authorities: in the format Excel opens directly
-    write_excel_table(id_flagged_report(check, links, known), file.path(dir, "flagged_wells_by_state.csv")),
+    # for the state authorities, in German (R/id_report.R): CSV for Excel,
+    # xlsx, and an HTML table with filters
+    write_id_report(check, links, known, dir),
     write_csv_file(id_changed_decisions(merge_id_links(check$items, links)),
                    file.path(dir, "decisions_with_new_reasons.csv")),
     write_csv_file(id_link_conflicts(merged), file.path(dir, "decision_conflicts.csv"))

@@ -215,18 +215,25 @@ A decision keeps the flag and evidence it was made on (`flag_decided`,
 metadata), decided wells with reasons their decision did not see come back
 to the app's queue with a red note, and are listed in
 `output/id_check/decisions_with_new_reasons.csv`. Decisions without new
-reasons stay. `output/id_check/flagged_wells_by_state.csv` lists every
-flagged link for the state authorities, one row per well and reason,
-sorted by state and reason: the IDs, the reason as first flagged, the
-decision and note, the evidence at the decision and now, and the values of
-FARM and the linked well. `known_cause` explains flags the pipeline knows
-the cause of: HE coordinates apart because of the missing DHDN datum shift
-in FARM, screens below the measuring point or of length 0. If the
-deviation is gone after the correction, `to_check_by_state` is "no"; rows
-with "yes" (no known cause, or still deviating after the correction) are
-those for the state to check. This file is written for Excel in German:
-semicolons, decimal comma, UTF-8 with byte order mark (`write_excel_table()`),
-and as `flagged_wells_by_state.xlsx` where the package writexl is installed.
+reasons stay. The known causes of flags (HE coordinates apart because of
+the missing DHDN datum shift in FARM, screens below the measuring point or
+of length 0) are explained in the report for the states; where the
+deviation is gone after the correction, the state need not check the row
+("Vom Land zu pruefen: nein").
+
+The report for the states is in German (`R/id_report.R`):
+`output/id_check/auffaellige_messstellen.csv` (for Excel: semicolons, decimal
+comma, UTF-8 with byte order mark), `.xlsx` (with the package writexl) and
+`.html` (a table with filters for state, source, finding, "Vom Land zu
+pruefen" and decision, a search, sortable columns, values beyond the limits
+in red). One row per link that is flagged in the data as delivered (before
+the corrections of the pipeline), was flagged at the decision, or is
+flagged now; so the wells corrected by the pipeline (e.g. the HE
+coordinates, 150 m before and a few metres after) are listed too. Side by
+side: the findings before and after the correction, the known cause, the
+open points, the decision and note, the distance as delivered and after the
+correction, and ground elevation, measuring point and screens of FARM and
+the source with their differences.
 
 `output/id_check/` reports the wells per status, the checks, decisions
 that break one-to-one, and the median coordinate offset of FARM against
@@ -533,6 +540,8 @@ are in [`docs/diagrams/`](docs/diagrams/README.md).
 
 ## Planned
 
+- NI: keep only the wells owned by the state (the column and rule of the
+  filter in the NI master data are still to be determined).
 - Estimated screens from the final depth, flagged as estimated: FARM has a
   column `endteufe__m_u__ansatzpunkt_` (screen depths are missing for most
   wells in BY, BW and ST).
