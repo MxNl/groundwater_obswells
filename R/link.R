@@ -78,7 +78,8 @@ norm_id <- function(x) {
   x <- sub(paste0("^(", paste(state_codes, collapse = "|"), ")[_ -]+"), "", x)
   x <- gsub("[^A-Z0-9]", "", x)
   x <- sub("^0+(?=.)", "", x, perl = TRUE)
-  ifelse(is.na(x) | x == "" | x == "NA", NA_character_, x)
+  # as.character: ifelse() on an empty vector gives logical(0)
+  as.character(ifelse(is.na(x) | x == "" | x == "NA", NA_character_, x))
 }
 
 # Numbers written with a decimal comma or point, spaces as thousands marks

@@ -1,6 +1,6 @@
 # Check of the well metadata against other sources (temporary) ----------------------
 #
-# Compares the metadata of gw_base (tbl_meta_well_import) with three other
+# Compares the metadata of gw_base (tbl_meta_well) with three other
 # sources and these among each other: FARM (one csv), "meer" (one file per
 # state, with a DEM elevation) and the original data of the states (one file
 # per state). Kept apart from the rest of the pipeline (targets check_*,
@@ -465,7 +465,7 @@ check_comparison_labels <- c(
 check_reference_names <- c(
   meer = "meer", farm = "FARM", gw_base = "gw_base", states = "the state data", dem = "the DEM"
 )
-check_caption <- "Data: gw_base (tbl_meta_well_import), FARM, meer, original state data."
+check_caption <- "Data: gw_base (tbl_meta_well), FARM, meer, original state data."
 
 # class colours with the reference named ("well not in the state data")
 check_classes <- function(reference) {

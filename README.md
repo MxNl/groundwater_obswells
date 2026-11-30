@@ -147,6 +147,20 @@ values are depths or elevations (m NN) is detected from the order of top and
 bottom and reported. The NI wells are then linked by ID like all others.
 Further states can be replaced the same way.
 
+Screen depths (`farm_config$screen_checks`, `check_screens()`): FARM screens
+given below the measuring point instead of below ground (seen in NI and
+other states) are found where top and bottom both differ from the linked
+gw_base well by the stick-up (measuring point minus ground elevation, at
+least `min_stickup_m`) within `tolerance_m` (0.1 m); the stick-up is
+subtracted (`screen_*_from`: "FARM, corrected (measuring point)"). For a
+state where this holds for all wells, `mp_states` applies it to every FARM
+well with a stick-up, also without gw_base. Screens with the top not above
+the bottom (length 0) are dropped, in FARM and in gw_base; gw_base fills
+where valid there. `screen_issue` in `well_meta` says what was done;
+`output/screen_checks.csv` lists the wells, `screen_checks_per_state.csv`
+the numbers per state and issue. The ID check compares the screens after
+these checks, so such wells no longer flag their link.
+
 HE coordinates: the FARM table converted the HE Gauss-Krueger coordinates
 (DHDN) to UTM without the datum shift, so all HE wells lay about 150 m
 north-east of their position (checked against the HE master data of the
@@ -196,6 +210,17 @@ well, source and linked ID, also for wells without a link, with the status
 the evidence. The pipeline reads it on every run: where it has a decision,
 the decision replaces the rule-based link (`id_check_gw_base`,
 `id_check_state_levels` in `well_meta`), elsewhere the rules apply.
+A decision keeps the flag and evidence it was made on (`flag_decided`,
+`evidence_decided`). When new data change the evidence (e.g. updated gw_base
+metadata), decided wells with reasons their decision did not see come back
+to the app's queue with a red note, and are listed in
+`output/id_check/decisions_with_new_reasons.csv`. Decisions without new
+reasons stay. `output/id_check/flagged_wells_by_state.csv` lists every
+flagged link for the state authorities, one row per well and reason,
+sorted by state and reason: the IDs, the reason as first flagged, the
+decision and note, the evidence at the decision, and the values of FARM and
+the linked well.
+
 `output/id_check/` reports the wells per status, the checks, decisions
 that break one-to-one, and the median coordinate offset of FARM against
 gw_base per state (a systematic shift in one direction points to a datum or

@@ -160,10 +160,18 @@ server <- function(input, output, session) {
 
   # wells with a decision (any row not "auto")
   decided_keys <- reactive(unique(rv$links$wk[rv$links$status != "auto"]))
+  # decided wells whose current evidence has reasons the decision did not
+  # see (e.g. after new gw_base data): back in the queue, named by key
+  changed <- reactive({
+    l <- rv$links[rv$links$status != "auto", ]
+    new <- id_new_reasons(l$flag, l$flag_decided)
+    keep <- nzchar(new)
+    tapply(new[keep], l$wk[keep], function(x) paste(unique(x), collapse = "; "))
+  })
   # one row per well of the source: group, flag, decided
   wells <- reactive({
     w <- well_info[well_info$source == input$source, ]
-    w$decided <- w$wk %in% decided_keys()
+    w$decided <- w$wk %in% decided_keys() & !w$wk %in% names(changed())
     w
   })
 
@@ -197,7 +205,9 @@ server <- function(input, output, session) {
     if (is.null(cur)) return(NULL)
     # a well shown again: the options as before its decision
     l <- if (!is.null(pinned())) pinned()$before else rv$links[rv$links$wk == cur$wk, ]
-    l <- l[!is.na(l$other_id) & l$status != "rejected", ]
+    # a well back for new reasons: all its links again, also rejected ones
+    again <- is.null(pinned()) && cur$wk %in% names(changed())
+    l <- l[!is.na(l$other_id) & (again | l$status != "rejected"), ]
     rule <- dplyr::transmute(l, kind = "rule link", other_id, other_id_used, other_column,
                              how = rule, distance_m, d_elev_gs, d_screen_top, d_screen_bot, flag)
     cand <- candidates[candidates$wk == cur$wk, ]
@@ -224,6 +234,9 @@ server <- function(input, output, session) {
   stamp <- function(d, rows, status) {
     d$status[rows] <- status
     d$checked_on[rows] <- format(Sys.Date())
+    # what the decision saw
+    d$flag_decided[rows] <- d$flag[rows]
+    d$evidence_decided[rows] <- id_evidence_text(d[rows, ])
     if (nzchar(input$note)) d$note[rows] <- input$note
     d
   }
@@ -245,6 +258,10 @@ server <- function(input, output, session) {
     # a well shown again: back to its rows before the old decision first
     before <- if (!is.null(pinned())) pinned()$before else d[d$wk == cur$wk, ]
     if (!is.null(pinned())) d <- dplyr::bind_rows(d[d$wk != cur$wk, ], before)
+    # a well back for new reasons: decided again from scratch
+    if (is.null(pinned()) && cur$wk %in% names(changed())) {
+      d$status[d$wk == cur$wk] <- "auto"
+    }
     mine <- which(d$wk == cur$wk)
     rule_rows <- mine[!is.na(d$other_id[mine]) & d$status[mine] != "rejected" & d$rule[mine] != "no match"]
     if (action == "confirm") {
@@ -428,6 +445,19 @@ server <- function(input, output, session) {
             "Decision so far: ",
             paste(sprintf("%s%s", now$status, ifelse(is.na(now$other_id), "", paste0(" ", now$other_id))), collapse = "; "),
             ". A new decision replaces it; S or 'Queue' keeps it and returns to the queue."
+          )
+        )
+      },
+      if (is.null(pinned()) && cur$wk %in% names(changed())) {
+        now <- rv$links[rv$links$wk == cur$wk & rv$links$status != "auto", ]
+        tags$div(
+          style = "background: #fde2dc; padding: 6px 10px; margin-bottom: 8px; border-radius: 4px;",
+          tags$b("Back for new reasons. "),
+          paste0(
+            "Since your decision (", paste(unique(now$checked_on), collapse = ", "), ") the evidence has ",
+            "changed: ", changed()[[cur$wk]], ". Decision so far: ",
+            paste(sprintf("%s%s", now$status, ifelse(is.na(now$other_id), "", paste0(" ", now$other_id))), collapse = "; "),
+            ". Decide again; S skips and keeps it for now."
           )
         )
       },

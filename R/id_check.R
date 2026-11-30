@@ -26,8 +26,32 @@ id_links_template <- function() {
     farm_column = character(), other_id = character(), other_id_used = character(),
     other_column = character(), rule = character(), group = character(), status = character(),
     checked_on = character(), note = character(), flag = character(), distance_m = numeric(),
-    d_elev_gs = numeric(), d_screen_top = numeric(), d_screen_bot = numeric()
+    d_elev_gs = numeric(), d_screen_top = numeric(), d_screen_bot = numeric(),
+    flag_decided = character(), evidence_decided = character()
   )
+}
+
+# The evidence of rows as one text, kept with a decision (evidence_decided).
+id_evidence_text <- function(d) {
+  f <- function(x, digits) ifelse(is.na(x), "-", format(round(x, digits), nsmall = digits, trim = TRUE))
+  sprintf("distance %s m; ground %s m; screen top %s m; screen bottom %s m",
+          f(d$distance_m, 0), f(d$d_elev_gs, 2), f(d$d_screen_top, 2), f(d$d_screen_bot, 2))
+}
+
+# The reasons of a flag text, without the numbers ("152 m apart" ->
+# "coordinates apart"), one list element per flag.
+id_flag_reasons <- function(flag) {
+  lapply(strsplit(dplyr::coalesce(flag, ""), "; ", fixed = TRUE), function(r) {
+    r <- r[nzchar(r)]
+    unique(sub("^[0-9]+ m apart$", "coordinates apart", r))
+  })
+}
+
+# Reasons of the current flag that the flag at the decision did not have.
+id_new_reasons <- function(flag_now, flag_decided) {
+  now <- id_flag_reasons(flag_now)
+  then <- id_flag_reasons(flag_decided)
+  vapply(seq_along(now), function(i) paste(setdiff(now[[i]], then[[i]]), collapse = "; "), character(1))
 }
 
 # The truth table, or an empty one if the file does not exist yet.
@@ -39,6 +63,12 @@ read_id_links <- function(path) {
   for (col in setdiff(names(t), names(d))) d[[col]] <- NA_character_
   num <- c("distance_m", "d_elev_gs", "d_screen_top", "d_screen_bot")
   for (col in num) d[[col]] <- suppressWarnings(as.numeric(d[[col]]))
+  # files written before flag_decided existed: the flag and evidence saved
+  # with a decision are those of the decision (the pipeline did not change
+  # during the review)
+  first <- d$status %in% setdiff(id_status_levels, "auto") & is.na(d$flag_decided) & is.na(d$evidence_decided)
+  d$flag_decided[first] <- d$flag[first]
+  d$evidence_decided[first] <- id_evidence_text(d[first, ])
   unknown <- setdiff(unique(stats::na.omit(d$status)), id_status_levels)
   if (length(unknown) > 0) {
     warning("ID links ", path, ": unknown status ", paste(unknown, collapse = ", "), call. = FALSE)
@@ -72,12 +102,16 @@ merge_id_links <- function(items, saved) {
   base$status <- "auto"
   base$checked_on <- NA_character_
   base$note <- NA_character_
+  base$flag_decided <- NA_character_
+  base$evidence_decided <- NA_character_
   if (nrow(saved) == 0) return(base[names(id_links_template())])
   i <- match(id_row_key(base), id_row_key(saved))
   hit <- !is.na(i)
   base$status[hit] <- saved$status[i[hit]]
   base$checked_on[hit] <- saved$checked_on[i[hit]]
   base$note[hit] <- saved$note[i[hit]]
+  base$flag_decided[hit] <- saved$flag_decided[i[hit]]
+  base$evidence_decided[hit] <- saved$evidence_decided[i[hit]]
   extra <- saved[!id_row_key(saved) %in% id_row_key(base) & saved$status != "auto", ]
   dplyr::bind_rows(base[names(id_links_template())], extra[names(id_links_template())])
 }
@@ -178,7 +212,10 @@ id_rule_pairs <- function(farm, mapping, source, other) {
     ) |>
       dplyr::select(farm_index, other_index, farm_id_used, farm_column, other_column, other_id_used, how)
   }
-  dplyr::bind_rows(out) |>
+  empty <- tibble::tibble(farm_index = integer(), other_index = integer(), farm_id_used = character(),
+                          farm_column = character(), other_column = character(), other_id_used = character(),
+                          how = character())
+  dplyr::bind_rows(c(list(empty), out)) |>
     dplyr::distinct(farm_index, other_index, .keep_all = TRUE)
 }
 
@@ -269,7 +306,7 @@ id_candidates <- function(farm, targets, keys, other, other_keys, settings) {
 #   values      the values of both sides, for display
 #   checks      FARM records with several links, records linked from several
 #               FARM records, IDs equal only after the normalisation
-check_id_links <- function(farm, gwbase, state_ids, mapping, crs, settings) {
+check_id_links <- function(farm, gwbase, state_ids, mapping, crs, settings, screen_checks = list()) {
   fxy <- coords_to_25832(farm$x, farm$y, farm$epsg)
   farm$x25832 <- fxy$x
   farm$y25832 <- fxy$y
@@ -308,9 +345,18 @@ check_id_links <- function(farm, gwbase, state_ids, mapping, crs, settings) {
         distance_m = if (!has_xy) NA_real_ else
           sqrt((farm$x25832[fi] - other$x25832[oi])^2 + (farm$y25832[fi] - other$y25832[oi])^2),
         d_elev_gs = farm$elev_gs[fi] - oe[oi],
-        d_screen_top = if (sources[[src]]$screens) farm$screen_top[fi] - other$screen_top[oi] else NA_real_,
-        d_screen_bot = if (sources[[src]]$screens) farm$screen_bot[fi] - other$screen_bot[oi] else NA_real_
+        d_screen_top = if (sources[[src]]$screens) sc(fi, oi)$top else NA_real_,
+        d_screen_bot = if (sources[[src]]$screens) sc(fi, oi)$bot else NA_real_
       )
+    }
+    # screen differences after the screen checks of the pipeline
+    # (check_screens()): screens below the measuring point or of length 0
+    # are a data problem, not a sign of a wrong link
+    sc <- function(fi, oi) {
+      stickup <- farm$elev_mp[fi] - dplyr::coalesce(farm$elev_gs[fi], oe[oi])
+      s <- check_screens(farm$screen_top[fi], farm$screen_bot[fi], other$screen_top[oi], other$screen_bot[oi],
+                         stickup, farm$state[fi], screen_checks)
+      list(top = s$farm_top - s$gw_top, bot = s$farm_bot - s$gw_bot)
     }
     linked <- dplyr::bind_cols(pairs, ev(pairs$farm_index, pairs$other_index))
     keys <- farm_link_keys(farm, mapping, src)
@@ -320,7 +366,7 @@ check_id_links <- function(farm, gwbase, state_ids, mapping, crs, settings) {
       farm_index = unlinked_rows, other_index = NA_integer_,
       farm_id_used = keys$ids[unlinked_rows], farm_column = m$farm_column[unlinked_rows],
       other_column = m$other_column[unlinked_rows], other_id_used = NA_character_, other_id = NA_character_,
-      rule = ifelse(m$link[unlinked_rows] == "none", "not linkable (mapping)", "no match")
+      rule = as.character(ifelse(m$link[unlinked_rows] == "none", "not linkable (mapping)", "no match"))
     )
     it <- dplyr::bind_rows(linked, unlinked) |>
       dplyr::mutate(
@@ -450,6 +496,15 @@ id_coord_offsets <- function(items) {
     dplyr::arrange(dplyr::desc(distance_m))
 }
 
+# Decided wells whose current evidence has reasons the decision did not
+# see (e.g. after new gw_base data): to be checked again.
+id_changed_decisions <- function(merged) {
+  d <- merged[merged$status != "auto", ]
+  d$new_reasons <- id_new_reasons(d$flag, d$flag_decided)
+  d[nzchar(d$new_reasons), c("source", "state", "farm_id", "other_id", "status", "checked_on",
+                             "flag_decided", "flag", "new_reasons")]
+}
+
 # Decisions that break the one-to-one rule: a FARM well with several
 # accepted links, or a linked ID accepted for several FARM wells.
 id_link_conflicts <- function(links) {
@@ -467,6 +522,50 @@ id_link_conflicts <- function(links) {
       dplyr::transmute(source, problem = "ID accepted for several FARM wells", state, id = other_id, n,
                        matched = ids)
   )
+}
+
+# The flagged links for the state authorities: per FARM well, source and
+# reason one row, sorted by state and reason. For decided links the flag and
+# evidence at the decision (as first flagged), with the decision and note;
+# links not decided yet with the current flag. With the FARM values and
+# those of the linked well.
+id_flagged_report <- function(check, links) {
+  merged <- merge_id_links(check$items, links)
+  d <- merged |>
+    dplyr::mutate(
+      decided = status != "auto",
+      flag_shown = dplyr::if_else(decided, flag_decided, flag),
+      evidence = dplyr::if_else(decided, evidence_decided, id_evidence_text(merged))
+    ) |>
+    dplyr::filter(!is.na(flag_shown), nzchar(flag_shown), !is.na(other_id))
+  if (nrow(d) == 0) {
+    return(tibble::tibble(state = character(), reason = character(), detail = character()))
+  }
+  d$reason_list <- strsplit(d$flag_shown, "; ", fixed = TRUE)
+  d <- tidyr::unnest_longer(d, reason_list, values_to = "detail")
+  d$reason <- sub("^[0-9]+ m apart$", "coordinates apart", d$detail)
+  fv <- dplyr::bind_rows(lapply(names(check$values), function(s) {
+    dplyr::mutate(check$values[[s]]$farm, source = s)
+  })) |> dplyr::distinct(source, state, farm_id, .keep_all = TRUE)
+  ov <- dplyr::bind_rows(lapply(names(check$values), function(s) {
+    dplyr::mutate(check$values[[s]]$other, source = s)
+  })) |> dplyr::distinct(source, other_id, .keep_all = TRUE)
+  d |>
+    dplyr::left_join(dplyr::select(fv, source, state, farm_id, farm_elev_gs = elev_gs, farm_elev_mp = elev_mp,
+                                   farm_screen_top = screen_top, farm_screen_bot = screen_bot,
+                                   farm_x = x, farm_y = y),
+                     by = c("source", "state", "farm_id")) |>
+    dplyr::left_join(dplyr::select(ov, source, other_id, other_elev_gs = elev_gs, other_screen_top = screen_top,
+                                   other_screen_bot = screen_bot, other_x = x, other_y = y),
+                     by = c("source", "other_id")) |>
+    dplyr::transmute(
+      state, reason, detail, source, farm_id, farm_id_used, other_id = other_id_used, rule,
+      decision = status, checked_on, note, evidence, all_reasons = flag_shown,
+      farm_elev_gs, farm_elev_mp, farm_screen_top, farm_screen_bot,
+      other_elev_gs, other_screen_top, other_screen_bot,
+      farm_x = round(farm_x), farm_y = round(farm_y), other_x = round(other_x), other_y = round(other_y)
+    ) |>
+    dplyr::arrange(state, reason, source, farm_id)
 }
 
 # Report of the pipeline (output/id_check/): links per source, state and
@@ -489,6 +588,9 @@ write_id_check_report <- function(check, links, dir = "output/id_check") {
     write_csv_file(check$checks$multiple, file.path(dir, "multiple_matches.csv")),
     write_csv_file(check$checks$duplicates, file.path(dir, "duplicates_after_normalisation.csv")),
     write_csv_file(check$checks$offsets, file.path(dir, "coordinate_offsets_per_state.csv")),
+    write_csv_file(id_flagged_report(check, links), file.path(dir, "flagged_wells_by_state.csv")),
+    write_csv_file(id_changed_decisions(merge_id_links(check$items, links)),
+                   file.path(dir, "decisions_with_new_reasons.csv")),
     write_csv_file(id_link_conflicts(merged), file.path(dir, "decision_conflicts.csv"))
   )
 }

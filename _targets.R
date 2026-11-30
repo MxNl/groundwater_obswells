@@ -30,7 +30,7 @@ list(
     well_config,
     list(
       # gw_base: metadata (fills the gaps of the FARM master data) and levels
-      meta_table = "tbl_meta_well_import",
+      meta_table = "tbl_meta_well",          # replaced tbl_meta_well_import in the update of 2026-11
       meta_id = "well_id",
       elev_gs = "elev_gs",       # elevation of the ground surface, m a.s.l.
       screen_top = "screen_top", # depth of the screen top, m below ground
@@ -110,6 +110,11 @@ list(
       # HE was converted from Gauss-Krueger (DHDN) to UTM without the datum
       # shift, about 150 m off (checked against the HE master data)
       coord_fixes = list(HE = "dhdn_as_etrs89"),
+      # screen depths (check_screens()): FARM screens below the measuring point
+      # (top and bottom differ from gw_base by the stick-up within tolerance_m)
+      # get the stick-up subtracted; mp_states: for all FARM wells of these
+      # states; screens with top not above bottom (length 0) are dropped
+      screen_checks = list(tolerance_m = 0.1, min_stickup_m = 0.1, mp_states = character(0)),
       # states whose FARM records are replaced by a separate master data file
       # (replace_farm_states()): NI has only hashed IDs and no coordinates in
       # the FARM table. Screens: "below ground", "m NN" or "auto".
@@ -161,7 +166,8 @@ list(
   # (*_from: FARM, gw_base, estimated from measuring point, missing)
   tar_target(
     well_meta,
-    fill_farm_meta(farm_meta, gwbase_meta, id_mapping, well_config$crs, farm_config$stickup_min_pairs, id_links)
+    fill_farm_meta(farm_meta, gwbase_meta, id_mapping, well_config$crs, farm_config$stickup_min_pairs, id_links,
+                   farm_config$screen_checks)
   ),
 
   # Levels of the analysis wells: three sources by priority ------------------------
@@ -246,9 +252,12 @@ list(
     choose_level_sources(well_meta, level_candidate_series, gwl_stats_candidates, well_spec)
   ),
   tar_target(well_meta_levels, add_level_sources(well_meta, level_sources)),
+  # wells whose screens were corrected or dropped (check_screens())
+  tar_target(screen_checks_csv, write_screen_checks(well_meta), format = "file"),
   tar_target(
     id_check_data,
-    check_id_links(farm_meta, gwbase_meta, state_level_ids, id_mapping, well_config$crs, id_check_settings)
+    check_id_links(farm_meta, gwbase_meta, state_level_ids, id_mapping, well_config$crs, id_check_settings,
+                   farm_config$screen_checks)
   ),
   tar_target(id_check_report, write_id_check_report(id_check_data, id_links), format = "file"),
   # the joined and filled master table: one row per analysis well, the values
@@ -336,7 +345,7 @@ list(
       # scenarios better visible) or "own" (each curve to its own maximum)
       distribution_scale = "sqrt",
       caption = paste(
-        "Data: FARM master data, filled from gw_base (tbl_meta_well_import);",
+        "Data: FARM master data, filled from gw_base (tbl_meta_well);",
         "groundwater levels: state deliveries, gw_base (tbl_gwl_raw).",
         "Borders: Natural Earth."
       )

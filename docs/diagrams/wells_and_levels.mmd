@@ -28,7 +28,7 @@ flowchart TB
   rep("NI records of FARM replaced by the NI file (FARM: hashed IDs, no coordinates)"):::step
   fixc("HE coordinates corrected: DHDN datum shift missing in FARM"):::step
   map[("D2 · ID mapping per source and state, config/id_mapping.csv")]:::data
-  gwmeta[("D3 · gw_base metadata, tbl_meta_well_import")]:::data
+  gwmeta[("D3 · gw_base metadata, tbl_meta_well")]:::data
   gwl[("D4 · gw_base levels, tbl_gwl_raw")]:::data
   dl[("State deliveries: files per state")]:::data
   stb("Read per state, ground elevation by priority; only FARM wells kept"):::step
@@ -45,12 +45,13 @@ flowchart TB
     links --> dec
   end
 
-  subgraph fill ["Metadata of each FARM well · ADR 1, 20"]
+  subgraph fill ["Metadata of each FARM well · ADR 1, 20, 32"]
     direction TB
     farmv("Value from FARM"):::step
     gwv("Else from the linked gw_base well"):::step
+    scr("Screens: below the measuring point corrected by the stick-up, length 0 dropped (then gw_base)"):::step
     mp("Ground elevation still missing: measuring point minus median stick-up of the state"):::step
-    farmv --> gwv --> mp
+    scr --> farmv --> gwv --> mp
   end
   meta[("D6 · Analysis table well_meta, with the origin of every value")]:::data
 

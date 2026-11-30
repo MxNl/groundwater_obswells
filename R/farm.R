@@ -2,7 +2,7 @@
 #
 # The wells analysed are those of the FARM master data (farm_config$file).
 # Where FARM has no ground elevation, screen top or bottom or coordinates,
-# the value of the same well in gw_base (tbl_meta_well_import) is used;
+# the value of the same well in gw_base (tbl_meta_well) is used;
 # where the ground elevation is still missing, it is estimated from the
 # measuring point height minus the median stick-up of the state. The wells
 # are linked to the other sources by state and ID (state_id_key()), with the
@@ -209,6 +209,66 @@ undo_dhdn_as_etrs89 <- function(x, y) {
   sf::st_coordinates(sf::st_transform(dhdn, 25832))
 }
 
+# Screen depths checked before they are used (farm_config$screen_checks):
+#   - FARM screens given below the measuring point instead of below ground:
+#     both top and bottom differ from gw_base by the stick-up (measuring
+#     point minus ground elevation, at least min_stickup_m) within
+#     tolerance_m; the stick-up is subtracted. In the states of mp_states for
+#     every FARM well with a stick-up, also without gw_base.
+#   - top not above the bottom (length 0, or top below bottom), in FARM or in
+#     gw_base: both values of that source are dropped (then gw_base fills,
+#     where valid there).
+# Returns the screens of both sources after the checks and per well the
+# issues found ("" if none).
+check_screens <- function(farm_top, farm_bot, gw_top, gw_bot, stickup, state, cfg = list()) {
+  tol <- cfg$tolerance_m %||% 0.1
+  min_su <- cfg$min_stickup_m %||% 0.1
+  issue <- rep("", length(farm_top))
+  add <- function(rows, text) issue[rows] <<- ifelse(issue[rows] == "", text, paste(issue[rows], text, sep = "; "))
+  su_ok <- !is.na(stickup) & stickup >= min_su
+  dt <- farm_top - gw_top
+  db <- farm_bot - gw_bot
+  mp_well <- su_ok & !is.na(dt) & !is.na(db) & abs(dt - stickup) <= tol & abs(db - stickup) <= tol
+  mp_state <- !mp_well & su_ok & state %in% (cfg$mp_states %||% character(0)) &
+    (!is.na(farm_top) | !is.na(farm_bot))
+  fix <- mp_well | mp_state
+  farm_top[fix] <- farm_top[fix] - stickup[fix]
+  farm_bot[fix] <- farm_bot[fix] - stickup[fix]
+  add(which(mp_well), "FARM screens below measuring point (as gw_base minus stick-up): stick-up subtracted")
+  add(which(mp_state), "FARM screens below measuring point (state setting): stick-up subtracted")
+  invalid <- function(top, bot) !is.na(top) & !is.na(bot) & top >= bot
+  bad_farm <- invalid(farm_top, farm_bot)
+  add(which(bad_farm & farm_top == farm_bot), "FARM screen length 0: dropped")
+  add(which(bad_farm & farm_top > farm_bot), "FARM screen top below bottom: dropped")
+  farm_top[bad_farm] <- NA_real_
+  farm_bot[bad_farm] <- NA_real_
+  bad_gw <- invalid(gw_top, gw_bot)
+  add(which(bad_gw & gw_top == gw_bot), "gw_base screen length 0: dropped")
+  add(which(bad_gw & gw_top > gw_bot), "gw_base screen top below bottom: dropped")
+  gw_top[bad_gw] <- NA_real_
+  gw_bot[bad_gw] <- NA_real_
+  list(farm_top = farm_top, farm_bot = farm_bot, gw_top = gw_top, gw_bot = gw_bot,
+       mp_fixed = fix, issue = issue)
+}
+
+# Wells with a screen issue (output/screen_checks.csv) and the number per
+# state and issue (output/screen_checks_per_state.csv). Returns the paths.
+write_screen_checks <- function(meta) {
+  wells <- meta |>
+    dplyr::filter(screen_issue != "") |>
+    dplyr::select(state, well_id, farm_id, screen_issue, screen_top, screen_bot, screen_top_from,
+                  screen_bot_from, elev_gs, elev_mp) |>
+    dplyr::arrange(state, screen_issue, farm_id)
+  issues <- strsplit(wells$screen_issue, "; ", fixed = TRUE)
+  per_state <- tibble::tibble(state = rep(wells$state, lengths(issues)), screen_issue = unlist(issues)) |>
+    dplyr::count(state, screen_issue, name = "wells") |>
+    dplyr::arrange(state, dplyr::desc(wells))
+  c(
+    write_csv_file(wells, file.path("output", "screen_checks.csv")),
+    write_csv_file(per_state, file.path("output", "screen_checks_per_state.csv"))
+  )
+}
+
 # The key of each FARM record for `source` ("state ID" with the FARM column
 # of the mapping; NA where the mapping says "none" or the ID is empty), and
 # the mapping rows used.
@@ -241,7 +301,8 @@ farm_link_keys <- function(farm, mapping, source) {
 # `gwbase`: fetch_well_meta() (coordinates in EPSG `crs`; NULL: guessed),
 # with the gw_base ID columns of the mapping. Where the truth table has a
 # decision, it replaces the rule-based link (R/id_check.R).
-fill_farm_meta <- function(farm, gwbase, mapping, crs = NULL, stickup_min_pairs = 10, id_links = NULL) {
+fill_farm_meta <- function(farm, gwbase, mapping, crs = NULL, stickup_min_pairs = 10, id_links = NULL,
+                           screen_checks = list()) {
   gw_xy <- coords_to_25832(gwbase$x, gwbase$y, crs %||% NA)
   gwbase$x <- gw_xy$x
   gwbase$y <- gw_xy$y
@@ -287,8 +348,17 @@ fill_farm_meta <- function(farm, gwbase, mapping, crs = NULL, stickup_min_pairs 
   }
   gw <- gwbase[gw_row, ]
   linked <- !is.na(gw_row)
-  source_of <- function(farm_value, gw_value) {
+  # screens: below the measuring point corrected, length 0 dropped
+  stickup <- farm$elev_mp - dplyr::coalesce(farm$elev_gs, gw$elev_gs)
+  sc <- check_screens(farm$screen_top, farm$screen_bot, gw$screen_top, gw$screen_bot, stickup, farm$state,
+                      screen_checks)
+  farm$screen_top <- sc$farm_top
+  farm$screen_bot <- sc$farm_bot
+  gw$screen_top <- sc$gw_top
+  gw$screen_bot <- sc$gw_bot
+  source_of <- function(farm_value, gw_value, farm_fixed = FALSE) {
     dplyr::case_when(
+      !is.na(farm_value) & farm_fixed ~ "FARM, corrected (measuring point)",
       !is.na(farm_value) ~ "FARM",
       !is.na(gw_value) ~ "gw_base",
       linked ~ "missing in both",
@@ -318,10 +388,11 @@ fill_farm_meta <- function(farm, gwbase, mapping, crs = NULL, stickup_min_pairs 
     x = dplyr::coalesce(farm_xy$x, gw$x),
     y = dplyr::coalesce(farm_xy$y, gw$y),
     elev_gs_from = source_of(farm$elev_gs, gw$elev_gs),
-    screen_top_from = source_of(farm$screen_top, gw$screen_top),
-    screen_bot_from = source_of(farm$screen_bot, gw$screen_bot),
+    screen_top_from = source_of(farm$screen_top, gw$screen_top, sc$mp_fixed),
+    screen_bot_from = source_of(farm$screen_bot, gw$screen_bot, sc$mp_fixed),
     coords_from = source_of(farm_xy$x, gw$x),
     coords_epsg_from = farm_xy$from,
+    screen_issue = sc$issue,
     id_check_gw_base = id_check,
     id_check_state_levels = sl$status
   )
@@ -366,7 +437,8 @@ estimate_elev_from_mp <- function(meta, min_pairs = 10) {
 farm_fill_colours <- function(sources = character(0)) {
   neighbour <- unique(grep("within", sources, value = TRUE))
   c(
-    "FARM" = "#2E86AB", "gw_base" = "#F0A202", "estimated from measuring point" = "#6A4C93",
+    "FARM" = "#2E86AB", "FARM, corrected (measuring point)" = "#7FB7D6", "gw_base" = "#F0A202",
+    "estimated from measuring point" = "#6A4C93",
     "missing in both" = "#E4572E", "missing, not in gw_base" = "#A6A6A6",
     "state data" = "#1B998B", stats::setNames(rep("#B5446E", length(neighbour)), neighbour),
     "none" = "#D4D4D4"
@@ -463,7 +535,7 @@ plot_farm_filling <- function(meta, plot_config, font = setup_plot_font(plot_con
         colour_word(if (is.na(neighbour)) "gw_base well nearby" else neighbour, "#B5446E"),
         ", or ", colour_word("none", "#A6A6A6"), ", in this order of priority."
       ),
-      caption = "Data: FARM master data, gw_base (tbl_meta_well_import, tbl_gwl_raw), state deliveries.",
+      caption = "Data: FARM master data, gw_base (tbl_meta_well, tbl_gwl_raw), state deliveries.",
       theme = theme_maps(font)
     )
   png <- save_figure(

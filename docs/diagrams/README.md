@@ -23,7 +23,7 @@ and to where it comes from.
 |---|---|---|
 | D1 | FARM master data (`stammdaten_geo.csv`) | source data (ADR 1) |
 | D2 | ID mapping per source and state (`config/id_mapping.csv`) | project table (ADR 17) |
-| D3 | gw_base metadata (`tbl_meta_well_import`) | source data (ADR 1) |
+| D3 | gw_base metadata (`tbl_meta_well`) | source data (ADR 1) |
 | D4 | gw_base levels (`tbl_gwl_raw`) | source data (ADR 3) |
 | D5 | State level series of the FARM wells: state deliveries (`state_levels_raw`) | built in the pipeline from the delivery folders (ADR 21, 22) |
 | D6 | Analysis table `well_meta`, with the origin of every value | created in chart 1 from D1–D3 (ADR 1, 17, 20) |

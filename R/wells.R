@@ -31,16 +31,26 @@ date_types <- c("date", "datetime", "datetime2", "smalldatetime", "datetimeoffse
 # what is not configured. Includes the row counts of both tables, so the
 # targets that read them rerun when data are added.
 resolve_well_spec <- function(config, columns, tables, reference_month) {
+  # by name, ignoring case (SQL Server does too); the schema and the name as
+  # in the catalogue
   find_table <- function(name) {
-    hit <- dplyr::distinct(dplyr::filter(columns, table_name == name), table_schema, table_name)
+    hit <- dplyr::distinct(dplyr::filter(columns, tolower(table_name) == tolower(name)), table_schema, table_name)
     if (nrow(hit) != 1) {
+      all_tables <- unique(paste0(columns$table_schema, ".", columns$table_name))
+      similar <- all_tables[agrepl(name, all_tables, max.distance = 0.2, ignore.case = TRUE)]
+      schemas <- db_schemas()
       stop(
-        "Table ", name, " found ", nrow(hit), " times in the catalogue, expected once.",
-        " Set DB_SCHEMAS to the schema that holds it.",
+        "Table ", name, " found ", nrow(hit), " times in the catalogue, expected once",
+        if (nrow(hit) > 1) paste0(" (", paste(hit$table_schema, hit$table_name, sep = ".", collapse = ", "), ")"),
+        ". Tables with a similar name: ",
+        if (length(similar) > 0) paste(utils::head(similar, 10), collapse = ", ") else "none",
+        ". Schemas searched: ", if (is.null(schemas)) "all (DB_SCHEMAS not set)" else paste(schemas, collapse = ", "),
+        ". The catalogue lists only tables this user may read: a table that was recreated may have lost",
+        " the read permission. Otherwise set DB_SCHEMAS to its schema, or meta_table/gwl_table in well_config.",
         call. = FALSE
       )
     }
-    hit$table_schema
+    hit
   }
   check_columns <- function(schema, table, needed) {
     have <- columns$column_name[columns$table_schema == schema & columns$table_name == table]
@@ -54,7 +64,9 @@ resolve_well_spec <- function(config, columns, tables, reference_month) {
     }
   }
 
-  meta_schema <- find_table(config$meta_table)
+  meta_hit <- find_table(config$meta_table)
+  meta_schema <- meta_hit$table_schema
+  config$meta_table <- meta_hit$table_name
   meta_cols <- columns$column_name[
     columns$table_schema == meta_schema & columns$table_name == config$meta_table
   ]
@@ -68,7 +80,9 @@ resolve_well_spec <- function(config, columns, tables, reference_month) {
       call. = FALSE
     )
   }
-  gwl_schema <- find_table(config$gwl_table)
+  gwl_hit <- find_table(config$gwl_table)
+  gwl_schema <- gwl_hit$table_schema
+  config$gwl_table <- gwl_hit$table_name
   check_columns(
     meta_schema, config$meta_table,
     c(config$meta_id, config$elev_gs, config$screen_top, config$screen_bot, x_col, y_col)

@@ -1048,6 +1048,10 @@ method_steps <- function(spec, coverage, neighbour_radius_m = 10, state_files = 
         paste(vapply(state_files, function(f) basename(f$file), character(1)), collapse = ", "),
         "): FARM has only hashed IDs and no coordinates there."
       ),
+    "Wells", "Screen depths checked",
+      paste0("FARM screens given below the measuring point (top and bottom differ from gw_base by the ",
+             "stick-up) get the stick-up subtracted; screens of length 0 (top not above bottom) are ",
+             "dropped and taken from gw_base where valid there."),
     "Wells", "Ground elevation from the measuring point",
       paste0("Where the ground elevation is still missing: measuring point height minus the median ",
              "stick-up of the state's FARM wells."),
