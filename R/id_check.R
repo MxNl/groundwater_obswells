@@ -529,7 +529,9 @@ id_link_conflicts <- function(links) {
 # evidence at the decision (as first flagged), with the decision and note;
 # links not decided yet with the current flag. With the FARM values and
 # those of the linked well.
-id_flagged_report <- function(check, links) {
+# `known`: what the pipeline knows about the causes (id_known_causes()):
+# the coordinate fixes per state and the screen issues per well.
+id_flagged_report <- function(check, links, known = NULL) {
   merged <- merge_id_links(check$items, links)
   d <- merged |>
     dplyr::mutate(
@@ -558,9 +560,12 @@ id_flagged_report <- function(check, links) {
     dplyr::left_join(dplyr::select(ov, source, other_id, other_elev_gs = elev_gs, other_screen_top = screen_top,
                                    other_screen_bot = screen_bot, other_x = x, other_y = y),
                      by = c("source", "other_id")) |>
+    id_known_causes(known, check$settings) |>
     dplyr::transmute(
-      state, reason, detail, source, farm_id, farm_id_used, other_id = other_id_used, rule,
-      decision = status, checked_on, note, evidence, all_reasons = flag_shown,
+      state, reason, detail, known_cause, to_check_by_state, source, farm_id, farm_id_used,
+      other_id = other_id_used, rule, decision = status, checked_on, note, evidence,
+      evidence_now = id_evidence_text(dplyr::pick(distance_m, d_elev_gs, d_screen_top, d_screen_bot)),
+      all_reasons = flag_shown,
       farm_elev_gs, farm_elev_mp, farm_screen_top, farm_screen_bot,
       other_elev_gs, other_screen_top, other_screen_bot,
       farm_x = round(farm_x), farm_y = round(farm_y), other_x = round(other_x), other_y = round(other_y)
@@ -568,10 +573,66 @@ id_flagged_report <- function(check, links) {
     dplyr::arrange(state, reason, source, farm_id)
 }
 
+# Known causes of flags, for the report to the states (column known_cause),
+# and whether the state should check the row (to_check_by_state):
+#   coordinates apart, in a state with the coordinate fix "dhdn_as_etrs89":
+#     the FARM conversion without the DHDN datum shift; resolved if the
+#     current distance (after the fix) is within max_distance_m
+#   screens differ, where the pipeline corrected the screens of the well
+#     (screen_issue): below the measuring point, or length 0; resolved if
+#     the current screen differences are within max_elev_diff_m
+# Other rows have no known cause and are for the state to check.
+# `known`: list(coord_fixes = farm_config$coord_fixes, screens = well_meta
+# with state, farm_id, screen_issue). Expects the columns of the report in
+# progress (state, reason, farm_id, distance_m, d_screen_top, d_screen_bot).
+id_known_causes <- function(d, known, settings) {
+  d$known_cause <- NA_character_
+  resolved <- rep(FALSE, nrow(d))
+  if (!is.null(known)) {
+    fixes <- known$coord_fixes %||% list()
+    dhdn <- names(fixes)[vapply(fixes, identical, logical(1), "dhdn_as_etrs89")]
+    coord <- d$reason == "coordinates apart" & d$state %in% dhdn
+    near <- !is.na(d$distance_m) & d$distance_m <= settings$max_distance_m
+    d$known_cause[coord] <- paste0(
+      "FARM converted the state's Gauss-Krueger coordinates (DHDN, EPSG 31467) to UTM (ETRS89, EPSG 25832) ",
+      "without the datum shift DHDN to ETRS89, which puts the wells about 150 m north-east; corrected in the ",
+      "pipeline. ",
+      # checked for HE only (ADR 31)
+      ifelse(d$state[coord] == "HE",
+             "The HE master data label these values ETRS89, but they are DHDN Gauss-Krueger (EPSG 31467). ", ""),
+      ifelse(near[coord],
+             paste0("After the correction ", round(d$distance_m[coord]), " m apart: resolved."),
+             paste0("After the correction still ", ifelse(is.na(d$distance_m[coord]), "?", round(d$distance_m[coord])),
+                    " m apart: a real deviation, to be checked by the state."))
+    )
+    resolved[coord] <- near[coord]
+    if (!is.null(known$screens)) {
+      s <- known$screens
+      issue <- s$screen_issue[match(paste(d$state, d$farm_id), paste(s$state, s$farm_id))]
+      issue[is.na(issue)] <- ""
+      scr <- d$reason == "screens differ" & nzchar(issue)
+      lim <- settings$max_elev_diff_m
+      ok <- (is.na(d$d_screen_top) | abs(d$d_screen_top) <= lim) & (is.na(d$d_screen_bot) | abs(d$d_screen_bot) <= lim)
+      text <- ifelse(grepl("below measuring point", issue),
+                     "FARM screens given below the measuring point instead of below ground; corrected by the stick-up.",
+                     ifelse(grepl("FARM screen length 0", issue),
+                            "FARM screen top equals bottom (length 0); FARM screens dropped, gw_base used where valid.",
+                            ifelse(grepl("gw_base screen length 0", issue),
+                                   "gw_base screen top equals bottom (length 0); gw_base screens dropped.",
+                                   paste0("Screens corrected in the pipeline: ", issue, "."))))
+      d$known_cause[scr] <- paste(text[scr], ifelse(ok[scr], "After the correction the screens agree: resolved.",
+                                                    "After the correction they still differ: to be checked by the state."))
+      resolved[scr] <- ok[scr]
+    }
+  }
+  d$to_check_by_state <- ifelse(resolved, "no", "yes")
+  d
+}
+
 # Report of the pipeline (output/id_check/): links per source, state and
 # status (auto = not checked yet), the checks and the conflicts of the
 # decisions. Returns the paths.
-write_id_check_report <- function(check, links, dir = "output/id_check") {
+write_id_check_report <- function(check, links, dir = "output/id_check", known = NULL) {
   merged <- merge_id_links(check$items, links)
   # per FARM well: its decision (the first one not "auto"), else "auto";
   # linked: with an accepted link, or a rule link not yet checked
@@ -588,7 +649,7 @@ write_id_check_report <- function(check, links, dir = "output/id_check") {
     write_csv_file(check$checks$multiple, file.path(dir, "multiple_matches.csv")),
     write_csv_file(check$checks$duplicates, file.path(dir, "duplicates_after_normalisation.csv")),
     write_csv_file(check$checks$offsets, file.path(dir, "coordinate_offsets_per_state.csv")),
-    write_csv_file(id_flagged_report(check, links), file.path(dir, "flagged_wells_by_state.csv")),
+    write_csv_file(id_flagged_report(check, links, known), file.path(dir, "flagged_wells_by_state.csv")),
     write_csv_file(id_changed_decisions(merge_id_links(check$items, links)),
                    file.path(dir, "decisions_with_new_reasons.csv")),
     write_csv_file(id_link_conflicts(merged), file.path(dir, "decision_conflicts.csv"))

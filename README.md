@@ -218,8 +218,13 @@ to the app's queue with a red note, and are listed in
 reasons stay. `output/id_check/flagged_wells_by_state.csv` lists every
 flagged link for the state authorities, one row per well and reason,
 sorted by state and reason: the IDs, the reason as first flagged, the
-decision and note, the evidence at the decision, and the values of FARM and
-the linked well.
+decision and note, the evidence at the decision and now, and the values of
+FARM and the linked well. `known_cause` explains flags the pipeline knows
+the cause of: HE coordinates apart because of the missing DHDN datum shift
+in FARM, screens below the measuring point or of length 0. If the
+deviation is gone after the correction, `to_check_by_state` is "no"; rows
+with "yes" (no known cause, or still deviating after the correction) are
+those for the state to check.
 
 `output/id_check/` reports the wells per status, the checks, decisions
 that break one-to-one, and the median coordinate offset of FARM against

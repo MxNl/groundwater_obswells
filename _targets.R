@@ -264,7 +264,15 @@ list(
     check_id_links(farm_meta, gwbase_meta, state_level_ids, id_mapping, well_config$crs, id_check_settings,
                    farm_config$screen_checks)
   ),
-  tar_target(id_check_report, write_id_check_report(id_check_data, id_links), format = "file"),
+  tar_target(
+    id_check_report,
+    write_id_check_report(
+      id_check_data, id_links,
+      known = list(coord_fixes = farm_config$coord_fixes,
+                   screens = dplyr::select(well_meta, state, farm_id, screen_issue))
+    ),
+    format = "file"
+  ),
   # the joined and filled master table: one row per analysis well, the values
   # used, where each comes from, and the level source
   tar_target(
