@@ -197,3 +197,36 @@ write_csv_file <- function(data, path) {
   utils::write.csv(data, path, row.names = FALSE, na = "", fileEncoding = "UTF-8")
   path
 }
+
+# A table for people working with Excel in German: CSV with semicolons and a
+# decimal comma, UTF-8 with byte order mark (so Excel shows umlauts), texts
+# quoted (semicolons inside stay in their cell); and the same as .xlsx where
+# the package writexl is installed. Returns the paths.
+write_excel_table <- function(data, path) {
+  dir.create(dirname(path), showWarnings = FALSE, recursive = TRUE)
+  # written as bytes, independent of the locale of the R session
+  quote <- function(x) ifelse(is.na(x), "", paste0("\"", gsub("\"", "\"\"", enc2utf8(as.character(x)), fixed = TRUE), "\""))
+  cell <- function(x) {
+    if (is.numeric(x)) {
+      out <- sub(".", ",", format(x, trim = TRUE, scientific = FALSE, drop0trailing = TRUE), fixed = TRUE)
+      ifelse(is.na(x), "", out)
+    } else if (is.logical(x)) {
+      ifelse(is.na(x), "", as.character(x))
+    } else {
+      quote(x)
+    }
+  }
+  cols <- lapply(data, cell)
+  rows <- if (nrow(data) > 0) do.call(paste, c(cols, sep = ";")) else character(0)
+  lines <- c(paste(quote(names(data)), collapse = ";"), rows)
+  con <- file(path, open = "wb")
+  writeBin(c(as.raw(c(0xef, 0xbb, 0xbf)), charToRaw(enc2utf8(paste0(paste(lines, collapse = "\r\n"), "\r\n")))), con)
+  close(con)
+  out <- path
+  if (requireNamespace("writexl", quietly = TRUE)) {
+    xlsx <- sub("\\.csv$", ".xlsx", path)
+    writexl::write_xlsx(data, xlsx)
+    out <- c(out, xlsx)
+  }
+  out
+}

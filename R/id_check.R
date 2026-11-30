@@ -649,7 +649,8 @@ write_id_check_report <- function(check, links, dir = "output/id_check", known =
     write_csv_file(check$checks$multiple, file.path(dir, "multiple_matches.csv")),
     write_csv_file(check$checks$duplicates, file.path(dir, "duplicates_after_normalisation.csv")),
     write_csv_file(check$checks$offsets, file.path(dir, "coordinate_offsets_per_state.csv")),
-    write_csv_file(id_flagged_report(check, links, known), file.path(dir, "flagged_wells_by_state.csv")),
+    # for the state authorities: in the format Excel opens directly
+    write_excel_table(id_flagged_report(check, links, known), file.path(dir, "flagged_wells_by_state.csv")),
     write_csv_file(id_changed_decisions(merge_id_links(check$items, links)),
                    file.path(dir, "decisions_with_new_reasons.csv")),
     write_csv_file(id_link_conflicts(merged), file.path(dir, "decision_conflicts.csv"))

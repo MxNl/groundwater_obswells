@@ -224,7 +224,9 @@ the cause of: HE coordinates apart because of the missing DHDN datum shift
 in FARM, screens below the measuring point or of length 0. If the
 deviation is gone after the correction, `to_check_by_state` is "no"; rows
 with "yes" (no known cause, or still deviating after the correction) are
-those for the state to check.
+those for the state to check. This file is written for Excel in German:
+semicolons, decimal comma, UTF-8 with byte order mark (`write_excel_table()`),
+and as `flagged_wells_by_state.xlsx` where the package writexl is installed.
 
 `output/id_check/` reports the wells per status, the checks, decisions
 that break one-to-one, and the median coordinate offset of FARM against
