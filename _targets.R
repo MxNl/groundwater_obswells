@@ -36,7 +36,12 @@ list(
       screen_top = "screen_top", # depth of the screen top, m below ground
       screen_bot = "screen_bot", # depth of the screen bottom, m below ground
       gwl_table = "tbl_gwl_raw",
-      gwl_id = "well_id",
+      gwl_id = "well_id",        # well ID of the levels (as meta_id)
+      # key of the levels: gwl_table has no well ID but this column, which is
+      # also in meta_table (one number per well, since the update of 2026-11);
+      # the levels get meta_id by joining the two on the server. NULL:
+      # gwl_table has the column gwl_id itself.
+      gwl_key = "well_pk",
       gwl_date = NULL,           # NULL: the one date column of gwl_table
       gwl_level = "gwl",         # groundwater level, m a.s.l.
       x = "x_25832",             # coordinate columns of meta_table; NULL: found

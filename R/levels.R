@@ -62,16 +62,39 @@ link_state_levels <- function(levels, meta) {
     dplyr::select(well_id, obs_date, gwl, elev_gs, source)
 }
 
+# The level table as an item of FROM with the name `alias`: the table
+# itself, or, where the levels are keyed by gwl_key (well_pk), the table
+# joined with the metadata table on that key, so that it has the well ID
+# (meta_id) as column gwl_id. Columns: gwl_id, gwl_date, gwl_level.
+gwl_source_sql <- function(spec, alias) {
+  if (is.null(spec$gwl_key)) {
+    return(sprintf("%s.%s AS %s", sql_ident(spec$gwl_schema), sql_ident(spec$gwl_table), alias))
+  }
+  sprintf(
+    "(SELECT m.%1$s AS %2$s, g.%3$s AS %3$s, g.%4$s AS %4$s
+  FROM %5$s.%6$s AS g
+  INNER JOIN %7$s.%8$s AS m ON m.%9$s = g.%9$s) AS %10$s",
+    sql_ident(spec$meta_id), sql_ident(spec$gwl_id), sql_ident(spec$gwl_date), sql_ident(spec$gwl_level),
+    sql_ident(spec$gwl_schema), sql_ident(spec$gwl_table), sql_ident(spec$meta_schema),
+    sql_ident(spec$meta_table), sql_ident(spec$gwl_key), alias
+  )
+}
+
+# The fields of the spec gwl_source_sql() uses.
+gwl_source_fields <- c(
+  "gwl_schema", "gwl_table", "gwl_id", "gwl_date", "gwl_level", "gwl_key",
+  "meta_schema", "meta_table", "meta_id"
+)
+
 # Number of levels inside the valid range per gw_base well (all wells), to
 # know which have data. One scan of the level table on the server.
 gwbase_level_counts_sql <- function(spec) {
   sprintf(
-    "SELECT CAST(%1$s AS nvarchar(100)) AS well_id, COUNT_BIG(*) AS n_valid
-FROM %3$s.%4$s
-WHERE %2$s IS NOT NULL AND CAST(%2$s AS float) BETWEEN %5$s AND %6$s
-GROUP BY CAST(%1$s AS nvarchar(100))",
-    sql_ident(spec$gwl_id), sql_ident(spec$gwl_level),
-    sql_ident(spec$gwl_schema), sql_ident(spec$gwl_table),
+    "SELECT CAST(r.%1$s AS nvarchar(100)) AS well_id, COUNT_BIG(*) AS n_valid
+FROM %3$s
+WHERE r.%2$s IS NOT NULL AND CAST(r.%2$s AS float) BETWEEN %4$s AND %5$s
+GROUP BY CAST(r.%1$s AS nvarchar(100))",
+    sql_ident(spec$gwl_id), sql_ident(spec$gwl_level), gwl_source_sql(spec, "r"),
     sql_number(spec$gwl_valid_range[1]), sql_number(spec$gwl_valid_range[2])
   )
 }
@@ -79,7 +102,7 @@ GROUP BY CAST(%1$s AS nvarchar(100))",
 # The part of the spec the count query uses (it reruns when the level table
 # or the valid range changes).
 level_count_spec <- function(spec) {
-  spec[c("gwl_schema", "gwl_table", "gwl_id", "gwl_level", "gwl_valid_range", "gwl_n_rows")]
+  spec[intersect(c(gwl_source_fields, "gwl_valid_range", "gwl_n_rows", "meta_n_rows"), names(spec))]
 }
 
 fetch_gwbase_level_counts <- function(spec) {

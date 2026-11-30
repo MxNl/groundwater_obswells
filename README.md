@@ -331,6 +331,13 @@ or below the screen, and `flags` lists the problems found.
 `well_availability` counts the wells left after each criterion, `gwl_checks`
 the measurements removed by the checks.
 
+The gw_base levels (`tbl_gwl_raw`) carry no well ID but the key `well_pk`,
+one number per well, which is also in the metadata table (`tbl_meta_well`).
+Every query of the levels joins the two on the server (`gwl_key` in
+`well_config`, `gwl_source_sql()`), so the levels get the well ID
+(`well_id`, with the state prefix) the rest of the pipeline links by. With
+`gwl_key = NULL` the level table is read with its own `gwl_id` column.
+
 Steps 1-2 run in SQL Server for the gw_base series (one scan of the table)
 and in R for the state series, steps 3-5 in an in-memory DuckDB.
 

@@ -103,7 +103,14 @@ resolve_well_spec <- function(config, columns, tables, reference_month) {
       )
     }
   }
-  check_columns(gwl_schema, config$gwl_table, c(config$gwl_id, date_col, config$gwl_level))
+  # the level table has the well ID itself, or the key it shares with the
+  # metadata table (gwl_key, e.g. well_pk)
+  if (is.null(config$gwl_key)) {
+    check_columns(gwl_schema, config$gwl_table, c(config$gwl_id, date_col, config$gwl_level))
+  } else {
+    check_columns(gwl_schema, config$gwl_table, c(config$gwl_key, date_col, config$gwl_level))
+    check_columns(meta_schema, config$meta_table, c(config$gwl_key, config$meta_id))
+  }
 
   n_rows <- function(schema, table) {
     tables$n_rows[tables$table_schema == schema & tables$table_name == table]
@@ -156,10 +163,10 @@ find_coordinate_column <- function(columns, axis) {
 # (well_elevations()), so the queries rerun when the levels, the wells or
 # their elevations change, but not when settings used only locally change.
 server_query_spec <- function(spec, wells) {
-  out <- spec[c(
-    "gwl_schema", "gwl_table", "gwl_id", "gwl_date", "gwl_level",
-    "gwl_valid_range", "dtw_valid_range", "reference_month", "recent_years", "gwl_n_rows"
-  )]
+  out <- spec[intersect(c(
+    gwl_source_fields,
+    "gwl_valid_range", "dtw_valid_range", "reference_month", "recent_years", "gwl_n_rows", "meta_n_rows"
+  ), names(spec))]
   out$well_elev <- wells
   out
 }
@@ -237,21 +244,21 @@ checked_measurements_cte <- function(spec) {
   SELECT r.well_id, r.obs_date, r.gwl, e.elev_gs,
          CASE
            WHEN r.gwl IS NULL THEN 1
-           WHEN r.gwl < %6$s OR r.gwl > %7$s THEN 2
-           WHEN e.elev_gs - r.gwl < %8$s OR e.elev_gs - r.gwl > %9$s THEN 3
+           WHEN r.gwl < %5$s OR r.gwl > %6$s THEN 2
+           WHEN e.elev_gs - r.gwl < %7$s OR e.elev_gs - r.gwl > %8$s THEN 3
            ELSE 0
          END AS check_code
   FROM (
-    SELECT CAST(%1$s AS nvarchar(100)) COLLATE DATABASE_DEFAULT AS well_id,
-           CAST(%2$s AS date) AS obs_date,
-           CAST(%3$s AS float) AS gwl
-    FROM %4$s.%5$s
-    WHERE %1$s IS NOT NULL AND %2$s IS NOT NULL
+    SELECT CAST(s.%1$s AS nvarchar(100)) COLLATE DATABASE_DEFAULT AS well_id,
+           CAST(s.%2$s AS date) AS obs_date,
+           CAST(s.%3$s AS float) AS gwl
+    FROM %4$s
+    WHERE s.%1$s IS NOT NULL AND s.%2$s IS NOT NULL
   ) AS r
   INNER JOIN #well_elev AS e ON e.well_id = r.well_id
 )",
     sql_ident(spec$gwl_id), sql_ident(spec$gwl_date), sql_ident(spec$gwl_level),
-    sql_ident(spec$gwl_schema), sql_ident(spec$gwl_table),
+    gwl_source_sql(spec, "s"),
     sql_number(spec$gwl_valid_range[1]), sql_number(spec$gwl_valid_range[2]),
     sql_number(spec$dtw_valid_range[1]), sql_number(spec$dtw_valid_range[2])
   )

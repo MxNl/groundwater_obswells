@@ -59,13 +59,12 @@ candidate_codes_sql <- function(spec, settings) {
     "SELECT CAST(r.%1$s AS float) AS value,
        COUNT_BIG(*) AS n,
        COUNT(DISTINCT e.well_id) AS n_wells
-FROM %3$s.%4$s AS r
+FROM %3$s
 INNER JOIN #well_elev AS e
   ON e.well_id = CAST(r.%2$s AS nvarchar(100)) COLLATE DATABASE_DEFAULT
-WHERE CAST(r.%1$s AS float) IN (%5$s)
+WHERE CAST(r.%1$s AS float) IN (%4$s)
 GROUP BY CAST(r.%1$s AS float)",
-    sql_ident(spec$gwl_level), sql_ident(spec$gwl_id),
-    sql_ident(spec$gwl_schema), sql_ident(spec$gwl_table), codes
+    sql_ident(spec$gwl_level), sql_ident(spec$gwl_id), gwl_source_sql(spec, "r"), codes
   )
 }
 
