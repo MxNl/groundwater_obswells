@@ -268,7 +268,7 @@ list(
     id_check_report,
     write_id_check_report(
       id_check_data, id_links,
-      known = list(coord_fixes = farm_config$coord_fixes,
+      known = list(coord_fixes = farm_config$coord_fixes, screen_checks = farm_config$screen_checks,
                    screens = dplyr::select(well_meta, state, farm_id, screen_issue))
     ),
     format = "file"

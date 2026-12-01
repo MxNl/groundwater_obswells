@@ -14,7 +14,7 @@ id_reason_de <- function(r, settings) {
     r == "coordinates apart" ~ paste0("Koordinaten > ", settings$max_distance_m, " m auseinander"),
     r == "ground elevation differs" ~ paste0("Gel\u00e4ndeh\u00f6he weicht > ", settings$max_elev_diff_m, " m ab"),
     r == "screens differ" ~ paste0("Filterlage weicht > ", settings$max_elev_diff_m, " m ab"),
-    r == "several matches" ~ "mehrere Treffer in der Quelle",
+    r == "several matches" ~ "mehrere Treffer in gw_base",
     r == "matched by several FARM wells" ~ "von mehreren FARM-Messstellen getroffen",
     r == "ID duplicate after normalisation" ~ "ID nach Vereinheitlichung doppelt",
     .default = r
@@ -39,8 +39,9 @@ id_report_table <- function(check, links, known = NULL) {
   raw <- check$items[, intersect(c("source", "state", "farm_id", "other_id", raw_cols), names(check$items))]
   for (col in setdiff(raw_cols, names(raw))) raw[[col]] <- if (col == "flag_raw") NA_character_ else NA_real_
   raw <- dplyr::distinct(raw, source, state, farm_id, other_id, .keep_all = TRUE)
+  # only the links to gw_base: the state series are the states' own data
   d <- merged |>
-    dplyr::filter(!is.na(other_id)) |>
+    dplyr::filter(!is.na(other_id), source == "gw_base") |>
     dplyr::left_join(raw, by = c("source", "state", "farm_id", "other_id"))
   # reasons as delivered or at the decision, and now
   then <- id_flag_reasons(paste(dplyr::coalesce(d$flag_decided, ""), dplyr::coalesce(d$flag_raw, ""), sep = "; "))
@@ -108,80 +109,61 @@ id_report_table <- function(check, links, known = NULL) {
   f <- fv[match(paste(d$source, d$state, d$farm_id), paste(fv$source, fv$state, fv$farm_id)), ]
   o <- ov[match(paste(d$source, d$other_id), paste(ov$source, ov$other_id)), ]
   r1 <- function(x, n) round(x, n)
+  # FARM screens after the corrections of the pipeline (check_screens():
+  # below the measuring point, length 0), as used in the analysis
+  stickup <- f$elev_mp - dplyr::coalesce(f$elev_gs, o$elev_gs)
+  sc <- check_screens(f$screen_top, f$screen_bot, o$screen_top, o$screen_bot, stickup, d$state,
+                      known$screen_checks %||% list())
   # German column names set as strings (not as argument names, which R
-  # would have to translate to the native encoding)
+  # would have to translate to the native encoding). FARM values after the
+  # corrections (screens, HE coordinates), gw_base as it is.
   out <- tibble::as_tibble(stats::setNames(list(
     d$state,
-    unname(dplyr::coalesce(id_source_de[d$source], d$source)),
     d$farm_id,
     dplyr::coalesce(d$other_id_used, d$other_id),
-    reasons_de(then),
-    reasons_de(now),
-    cause,
     ifelse(lengths(open) > 0, "ja", "nein"),
     reasons_de(open),
-    unname(dplyr::coalesce(id_decision_de[d$status], d$status)),
-    d$checked_on,
-    d$note,
-    r1(d$distance_raw_m, 0),
-    r1(d$distance_m, 0),
     r1(f$elev_gs, 2),
     r1(o$elev_gs, 2),
     r1(d$d_elev_gs, 2),
-    r1(f$elev_mp, 2),
-    r1(f$screen_top, 2),
+    r1(sc$farm_top, 2),
     r1(o$screen_top, 2),
-    r1(d$d_screen_top_raw, 2),
-    r1(d$d_screen_top, 2),
-    r1(f$screen_bot, 2),
+    r1(sc$farm_top - o$screen_top, 2),
+    r1(sc$farm_bot, 2),
     r1(o$screen_bot, 2),
-    r1(d$d_screen_bot_raw, 2),
-    r1(d$d_screen_bot, 2),
-    r1(f$x_orig, 0),
-    r1(f$y_orig, 0),
+    r1(sc$farm_bot - o$screen_bot, 2),
+    r1(d$distance_m, 0),
+    r1(f$x, 0),
+    r1(f$y, 0),
     r1(o$x, 0),
     r1(o$y, 0)
   ), c(
     "Bundesland",
-    "Quelle",
     "FARM-ID",
-    "ID in der Quelle",
-    "Auff\u00e4llig (gelieferte Daten)",
-    "Auff\u00e4llig (nach Korrektur)",
-    "Bekannte Ursache",
+    "gw_base-ID",
     "Vom Land zu pr\u00fcfen",
     "Offene Punkte",
-    "Entscheidung",
-    "Gepr\u00fcft am",
-    "Notiz",
-    "Abstand geliefert (m)",
-    "Abstand nach Korrektur (m)",
     "Gel\u00e4ndeh\u00f6he FARM (m NHN)",
-    "Gel\u00e4ndeh\u00f6he Quelle (m NHN)",
+    "Gel\u00e4ndeh\u00f6he gw_base (m NHN)",
     "\u0394 Gel\u00e4ndeh\u00f6he (m)",
-    "Messpunkth\u00f6he FARM (m NHN)",
     "Filteroberkante FARM (m u. GOK)",
-    "Filteroberkante Quelle (m u. GOK)",
-    "\u0394 Filteroberkante geliefert (m)",
-    "\u0394 Filteroberkante nach Korrektur (m)",
+    "Filteroberkante gw_base (m u. GOK)",
+    "\u0394 Filteroberkante (m)",
     "Filterunterkante FARM (m u. GOK)",
-    "Filterunterkante Quelle (m u. GOK)",
-    "\u0394 Filterunterkante geliefert (m)",
-    "\u0394 Filterunterkante nach Korrektur (m)",
-    "Rechtswert FARM geliefert",
-    "Hochwert FARM geliefert",
-    "Rechtswert Quelle",
-    "Hochwert Quelle"
+    "Filterunterkante gw_base (m u. GOK)",
+    "\u0394 Filterunterkante (m)",
+    "Abstand (m)",
+    "Rechtswert FARM",
+    "Hochwert FARM",
+    "Rechtswert gw_base",
+    "Hochwert gw_base"
   )))
-  # what the state needs first right after the IDs: to check or not, and what
-  out <- out[, c(1:4, 8, 9, 5, 6, 7, 10:ncol(out))]
   first <- vapply(open, function(x) if (length(x) > 0) x[1] else "", character(1))
   ord <- order(out$Bundesland, out[["Vom Land zu pr\u00fcfen"]] != "ja", first, out[["FARM-ID"]])
   out <- out[ord, ]
-  # the reason categories per row, for the filter of the HTML table
-  attr(out, "categories") <- vapply(seq_len(nrow(d)), function(i) {
-    paste(id_reason_de(union(then[[i]], now[[i]]), settings), collapse = "|")
-  }, character(1))[ord]
+  # the open points per row, for the filter of the HTML table
+  attr(out, "categories") <- vapply(open, function(x) paste(id_reason_de(x, settings), collapse = "|"),
+                                    character(1))[ord]
   out
 }
 
@@ -208,7 +190,7 @@ write_id_report_html <- function(tab, path, settings) {
                   ifelse(grepl("^Abstand", cols), settings$max_distance_m, NA))
   cell <- function(j) {
     x <- tab[[j]]
-    cls <- c(if (is_num[j]) "num", if (coord_col[j]) "coord", if (cols[j] %in% c("Bekannte Ursache", "Notiz")) "text")
+    cls <- c(if (is_num[j]) "num", if (coord_col[j]) "coord", if (cols[j] == "Offene Punkte") "text")
     if (is_num[j]) {
       bad <- !is.na(limit[j]) & !is.na(x) & abs(x) > limit[j]
       cls_v <- paste(paste(cls, collapse = " "), ifelse(bad, "bad", ""))
@@ -216,14 +198,15 @@ write_id_report_html <- function(tab, path, settings) {
     } else if (cols[j] == "Vom Land zu pr\u00fcfen") {
       sprintf("<td><span class=\"tag %s\">%s</span></td>", ifelse(x == "ja", "yes", "no"), esc(x))
     } else {
-      sprintf("<td class=\"%s\">%s</td>", paste(cls, collapse = " "), esc(x))
+      # long texts cut to one line, in full on hover
+      sprintf("<td class=\"%s\" title=\"%s\">%s</td>", paste(cls, collapse = " "), esc(x), esc(x))
     }
   }
   body <- if (nrow(tab) == 0) "" else {
     cells <- do.call(paste0, lapply(seq_along(cols), cell))
     paste0(
-      sprintf("<tr data-land=\"%s\" data-quelle=\"%s\" data-pruefen=\"%s\" data-entscheidung=\"%s\" data-gruende=\"%s\">",
-              esc(tab$Bundesland), esc(tab$Quelle), esc(tab[["Vom Land zu pr\u00fcfen"]]), esc(tab$Entscheidung), esc(cats)),
+      sprintf("<tr data-land=\"%s\" data-pruefen=\"%s\" data-gruende=\"%s\">",
+              esc(tab$Bundesland), esc(tab[["Vom Land zu pr\u00fcfen"]]), esc(cats)),
       cells, "</tr>", collapse = "\n"
     )
   }
@@ -240,26 +223,24 @@ write_id_report_html <- function(tab, path, settings) {
     "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n",
     "<title>Auff\u00e4llige Messstellen-Verkn\u00fcpfungen</title>\n<style>\n", id_report_css, "</style>\n</head>\n<body>\n",
     "<h1>Auff\u00e4llige Verkn\u00fcpfungen von Messstellen</h1>\n",
-    "<p class=\"lead\">Abgleich der FARM-Stammdaten mit gw_base und den Landesdaten. Jede Zeile ist eine ",
-    "Verkn\u00fcpfung einer FARM-Messstelle mit einer Messstelle der Quelle, die in den gelieferten Daten, bei der ",
-    "Pr\u00fcfung oder jetzt auff\u00e4llig ist. Grenzen: Koordinaten mehr als ", settings$max_distance_m,
-    " m auseinander, Gel\u00e4ndeh\u00f6he oder Filterlage mehr als ", settings$max_elev_diff_m, " m verschieden. ",
-    "&bdquo;Vom Land zu pr\u00fcfen: nein&ldquo; hei\u00dft, die Ursache ist bekannt und in der Auswertung behoben. ",
+    "<p class=\"lead\">Abgleich der FARM-Stammdaten mit gw_base. Jede Zeile ist eine Verkn\u00fcpfung einer ",
+    "FARM-Messstelle mit einer gw_base-Messstelle, die auff\u00e4llig war oder ist. Grenzen: Koordinaten mehr als ",
+    settings$max_distance_m, " m auseinander, Gel\u00e4ndeh\u00f6he oder Filterlage mehr als ", settings$max_elev_diff_m,
+    " m verschieden. &bdquo;Vom Land zu pr\u00fcfen: nein&ldquo; hei\u00dft, die Ursache ist bekannt und in der ",
+    "Auswertung behoben. FARM-Werte nach den Korrekturen der Auswertung (Filtertiefen, Koordinaten in HE). ",
     "Koordinaten in ETRS89 / UTM 32N (EPSG 25832), H\u00f6hen in m NHN, Filtertiefen in m unter Gel\u00e4ndeoberkante. ",
     "Stand: ", format(Sys.Date(), "%d.%m.%Y"), ".</p>\n",
     "<div class=\"filters\">\n",
     "<label>Bundesland <select id=\"f_land\">", options(tab$Bundesland), "</select></label>\n",
-    "<label>Quelle <select id=\"f_quelle\">", options(tab$Quelle), "</select></label>\n",
-    "<label>Auff\u00e4lligkeit <select id=\"f_grund\">", options(all_cats), "</select></label>\n",
+    "<label>Offener Punkt <select id=\"f_grund\">", options(all_cats), "</select></label>\n",
     "<label>Vom Land zu pr\u00fcfen <select id=\"f_pruefen\"><option value=\"\">alle</option><option>ja</option>",
     "<option>nein</option></select></label>\n",
-    "<label>Entscheidung <select id=\"f_entscheidung\">", options(tab$Entscheidung), "</select></label>\n",
-    "<label>Suche <input id=\"f_text\" type=\"search\" placeholder=\"ID, Notiz, ...\"></label>\n",
-    "<label class=\"check\"><input id=\"f_coord\" type=\"checkbox\"> Koordinaten zeigen</label>\n",
+    "<label>Suche <input id=\"f_text\" type=\"search\" placeholder=\"ID ...\"></label>\n",
     "<span id=\"count\"></span> <span class=\"muted\">(", n_yes, " vom Land zu pr\u00fcfen)</span>\n",
-    "</div>\n<div class=\"wrap\">\n<table id=\"tab\" class=\"hide-coord\">\n<thead><tr>", head,
+    "</div>\n<div class=\"wrap\">\n<table id=\"tab\">\n<thead><tr>", head,
     "</tr></thead>\n<tbody>\n", body, "\n</tbody>\n</table>\n</div>\n",
-    "<p class=\"muted\">Spaltenk\u00f6pfe anklicken zum Sortieren. Rot: Wert jenseits der Grenze.</p>\n",
+    "<p class=\"muted\">Spaltenk\u00f6pfe anklicken zum Sortieren. Rot: Wert jenseits der Grenze. ",
+    "Gek\u00fcrzte Texte: Maus dar\u00fcber zeigt sie ganz.</p>\n",
     "<script>\n", id_report_js, "</script>\n</body>\n</html>\n"
   )
   con <- file(path, open = "wb")
@@ -283,17 +264,17 @@ select, input[type=search] { font: inherit; padding: 4px 6px; border: 1px solid 
 .wrap { overflow: auto; max-height: 75vh; border: 1px solid var(--line); border-radius: 6px; }
 table { border-collapse: collapse; font-size: 12.5px; width: max-content; }
 th, td { padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; text-align: left; }
-th { position: sticky; top: 0; background: var(--head); cursor: pointer; white-space: nowrap; z-index: 1; }
+th { position: sticky; top: 0; background: var(--head); cursor: pointer; z-index: 1; vertical-align: bottom;
+     white-space: normal; min-width: 60px; max-width: 120px; line-height: 1.25; }
 th:hover { background: #e5e7eb; }
 th.asc::after { content: ' \\25B2'; } th.desc::after { content: ' \\25BC'; }
 tbody tr:nth-child(even) { background: #fafafa; }
 tbody tr:hover { background: #eef6fb; }
 td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-td.text { min-width: 260px; max-width: 420px; white-space: normal; color: #374151; }
+td.text { max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #374151; }
 td.bad { background: var(--bad); color: var(--badink); font-weight: 600; }
 .tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-weight: 600; font-size: 12px; color: #fff; }
 .tag.yes { background: var(--yes); } .tag.no { background: var(--no); }
-table.hide-coord .coord { display: none; }
 "
 
 id_report_js <- "
@@ -301,25 +282,22 @@ var table = document.getElementById('tab');
 var rows = Array.prototype.slice.call(table.tBodies[0].rows);
 function val(id) { return document.getElementById(id).value; }
 function apply() {
-  var land = val('f_land'), quelle = val('f_quelle'), grund = val('f_grund'), pruefen = val('f_pruefen'),
-      ent = val('f_entscheidung'), text = val('f_text').toLowerCase(), n = 0;
+  var land = val('f_land'), grund = val('f_grund'), pruefen = val('f_pruefen'),
+      text = val('f_text').toLowerCase(), n = 0;
   rows.forEach(function (r) {
-    var ok = (!land || r.dataset.land === land) && (!quelle || r.dataset.quelle === quelle) &&
+    var ok = (!land || r.dataset.land === land) &&
       (!grund || r.dataset.gruende.split('|').indexOf(grund) >= 0) &&
-      (!pruefen || r.dataset.pruefen === pruefen) && (!ent || r.dataset.entscheidung === ent) &&
+      (!pruefen || r.dataset.pruefen === pruefen) &&
       (!text || r.textContent.toLowerCase().indexOf(text) >= 0);
     r.style.display = ok ? '' : 'none';
     if (ok) n++;
   });
   document.getElementById('count').textContent = n + ' von ' + rows.length + ' Zeilen';
 }
-['f_land', 'f_quelle', 'f_grund', 'f_pruefen', 'f_entscheidung'].forEach(function (id) {
+['f_land', 'f_grund', 'f_pruefen'].forEach(function (id) {
   document.getElementById(id).addEventListener('change', apply);
 });
 document.getElementById('f_text').addEventListener('input', apply);
-document.getElementById('f_coord').addEventListener('change', function () {
-  table.classList.toggle('hide-coord', !this.checked);
-});
 Array.prototype.forEach.call(table.tHead.rows[0].cells, function (th) {
   th.addEventListener('click', function () {
     var col = +th.dataset.col, num = th.dataset.num === '1', asc = !th.classList.contains('asc');

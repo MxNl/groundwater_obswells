@@ -224,16 +224,17 @@ deviation is gone after the correction, the state need not check the row
 The report for the states is in German (`R/id_report.R`):
 `output/id_check/auffaellige_messstellen.csv` (for Excel: semicolons, decimal
 comma, UTF-8 with byte order mark), `.xlsx` (with the package writexl) and
-`.html` (a table with filters for state, source, finding, "Vom Land zu
-pruefen" and decision, a search, sortable columns, values beyond the limits
-in red). One row per link that is flagged in the data as delivered (before
-the corrections of the pipeline), was flagged at the decision, or is
-flagged now; so the wells corrected by the pipeline (e.g. the HE
-coordinates, 150 m before and a few metres after) are listed too. Side by
-side: the findings before and after the correction, the known cause, the
-open points, the decision and note, the distance as delivered and after the
-correction, and ground elevation, measuring point and screens of FARM and
-the source with their differences.
+`.html` (a table with filters for state, open point and "Vom Land zu
+pruefen", a search, sortable columns, values beyond the limits in red,
+long texts cut to one line and shown in full on hover). Only the links to
+gw_base (the state series are the states' own data). One row per link that
+is flagged in the data as delivered (before the corrections of the
+pipeline), was flagged at the decision, or is flagged now; so the wells
+corrected by the pipeline (e.g. the HE coordinates) are listed too, with
+"Vom Land zu pruefen: nein". Columns: state, FARM-ID, gw_base-ID, "Vom Land
+zu pruefen", open points, ground elevation and screen top and bottom of
+FARM and gw_base with their differences, distance and coordinates of both.
+FARM values are those after the corrections (screens, HE coordinates).
 
 `output/id_check/` reports the wells per status, the checks, decisions
 that break one-to-one, and the median coordinate offset of FARM against
