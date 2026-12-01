@@ -102,8 +102,8 @@ id_report_table <- function(check, links, known = NULL) {
 
   fv <- dplyr::bind_rows(lapply(names(check$values), function(s) dplyr::mutate(check$values[[s]]$farm, source = s))) |>
     dplyr::distinct(source, state, farm_id, .keep_all = TRUE)
-  if (is.null(fv$x_orig)) fv$x_orig <- fv$x
-  if (is.null(fv$y_orig)) fv$y_orig <- fv$y
+  if (!"x_orig" %in% names(fv)) fv$x_orig <- fv$x
+  if (!"y_orig" %in% names(fv)) fv$y_orig <- fv$y
   ov <- dplyr::bind_rows(lapply(names(check$values), function(s) dplyr::mutate(check$values[[s]]$other, source = s))) |>
     dplyr::distinct(source, other_id, .keep_all = TRUE)
   f <- fv[match(paste(d$source, d$state, d$farm_id), paste(fv$source, fv$state, fv$farm_id)), ]
@@ -145,13 +145,13 @@ id_report_table <- function(check, links, known = NULL) {
     "Offene Punkte",
     "Gel\u00e4ndeh\u00f6he FARM (m NHN)",
     "Gel\u00e4ndeh\u00f6he gw_base (m NHN)",
-    "\u0394 Gel\u00e4ndeh\u00f6he (m)",
+    "Differenz Gel\u00e4ndeh\u00f6he (m)",
     "Filteroberkante FARM (m u. GOK)",
     "Filteroberkante gw_base (m u. GOK)",
-    "\u0394 Filteroberkante (m)",
+    "Differenz Filteroberkante (m)",
     "Filterunterkante FARM (m u. GOK)",
     "Filterunterkante gw_base (m u. GOK)",
-    "\u0394 Filterunterkante (m)",
+    "Differenz Filterunterkante (m)",
     "Abstand (m)",
     "Rechtswert FARM",
     "Hochwert FARM",
@@ -186,7 +186,7 @@ write_id_report_html <- function(tab, path, settings) {
   is_num <- vapply(tab, is.numeric, logical(1))
   digits <- ifelse(grepl("Abstand|Rechtswert|Hochwert", cols), 0, 2)
   coord_col <- grepl("Rechtswert|Hochwert", cols)
-  limit <- ifelse(grepl("^\u0394", cols), settings$max_elev_diff_m,
+  limit <- ifelse(grepl("^Differenz", cols), settings$max_elev_diff_m,
                   ifelse(grepl("^Abstand", cols), settings$max_distance_m, NA))
   cell <- function(j) {
     x <- tab[[j]]

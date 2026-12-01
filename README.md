@@ -551,4 +551,4 @@ are in [`docs/diagrams/`](docs/diagrams/README.md).
 - BY linked to gw_base through the BDE table (Objektkennzahl to LGD number),
   instead of the MENTOR "Nachlieferung".
 - A complete MV level export (the Excel file stops at the row limit).
-- Umlauts written out in IDs before the normalisation (`Jäg03`).
+- Umlauts written out in IDs before the normalisation (an invented example: `Mäh01` becomes `MH01`).

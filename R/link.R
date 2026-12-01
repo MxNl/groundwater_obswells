@@ -68,10 +68,10 @@ norm_state <- function(x) {
 # IDs comparable across sources: upper case, a leading state code with a
 # separator ("HE_", "HE-", "HE ") removed, then everything except letters
 # and digits (spaces, "-", "/", "."), then leading zeros: "HE_00001000",
-# "00001000" and "1000" all give "1000", "0100/569-4" gives "1005694". The
+# "00001000" and "1000" all give "1000", "0123/456-7" gives "1234567". The
 # state is part of the key (state_id_key()), so equal IDs in different
-# states stay apart. Numbers read as text keep all digits ("25470023", not
-# "2.547e+07").
+# states stay apart. Numbers read as text keep all digits ("12345678", not
+# "1.235e+07"). (All IDs in comments are invented examples.)
 norm_id <- function(x) {
   if (is.numeric(x)) x <- format(x, scientific = FALSE, trim = TRUE, drop0trailing = TRUE)
   x <- toupper(trimws(as.character(x)))

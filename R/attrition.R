@@ -2,7 +2,7 @@
 #
 # Where the wells of each state drop out on the way to the usable wells, and
 # how many each scenario selects. The state is the prefix of the well ID
-# (e.g. BB_25470023 -> BB); IDs without prefix count as "other".
+# (e.g. BB_12345678 -> BB); IDs without prefix count as "other".
 
 well_state <- function(well_id) {
   ifelse(grepl("_", well_id, fixed = TRUE), sub("_.*$", "", well_id), "other")

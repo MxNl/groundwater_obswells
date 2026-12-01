@@ -311,7 +311,7 @@ check_id_links <- function(farm, gwbase, state_ids, mapping, crs, settings, scre
   farm$x25832 <- fxy$x
   farm$y25832 <- fxy$y
   # as delivered, before the corrections of the pipeline (fix_farm_coords())
-  oxy <- if (is.null(farm$x_orig)) fxy else coords_to_25832(farm$x_orig, farm$y_orig, farm$epsg_orig)
+  oxy <- if (!"x_orig" %in% names(farm)) fxy else coords_to_25832(farm$x_orig, farm$y_orig, farm$epsg_orig)
   farm$x25832_orig <- oxy$x
   farm$y25832_orig <- oxy$y
   gxy <- coords_to_25832(gwbase$x, gwbase$y, crs %||% NA)

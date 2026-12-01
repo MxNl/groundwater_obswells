@@ -30,7 +30,7 @@ read_id_mapping <- function(path) {
       stop("ID mapping ", path, ": source ", s, " needs exactly one row with state \"*\".", call. = FALSE)
     }
   }
-  if (is.null(m$note)) m$note <- NA_character_
+  if (!"note" %in% names(m)) m$note <- NA_character_
   m
 }
 
@@ -179,7 +179,8 @@ replace_farm_states <- function(farm, state_files, paths) {
 #                   positions and transformed properly from DHDN to ETRS89.
 fix_farm_coords <- function(farm, fixes) {
   # the coordinates as delivered, for the report of the corrections
-  if (is.null(farm$x_orig)) {
+  # (names(): $ on a missing tibble column warns)
+  if (!"x_orig" %in% names(farm)) {
     farm$x_orig <- farm$x
     farm$y_orig <- farm$y
     farm$epsg_orig <- farm$epsg
